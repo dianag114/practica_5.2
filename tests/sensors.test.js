@@ -13,7 +13,7 @@ test("calibra cruzando 359/0 y rechaza deriva", () => {
   assert.ok(Math.abs(wrap(calibrate(samples).alpha + 90)) < 1);
   samples[3].beta = 102;
   assert.equal(calibrate(samples), null);
-  assert.equal(calibrate(poses([{}, {}, {}, {}, {}], {beta: 10})), null);
+  assert.equal(calibrate(poses([{}, {}, {beta: 10}, {}, {}])), null);
 });
 test("distingue neutral, umbral, histéresis y conflicto", () => {
   const pose = (beta, alpha, active) => orientation({...upright, beta, alpha}, neutral, null, active).key;
@@ -41,6 +41,24 @@ test("la orientación parcial permite inclinar aunque falte alpha", () => {
   assert.equal(orientation({...upright, alpha: null, beta: 75}, partial, null).key, "forward");
   assert.equal(orientation({...upright, alpha: 15}, partial, null).key, "stop");
 });
+test("gira la cabina al sostener el teléfono de lado o con la pantalla hacia arriba", () => {
+  const side = {alpha: 0, beta: 0, gamma: 90};
+  const sideNeutral = calibrate(poses([{}, {}, {}, {}, {}], side));
+  assert.equal(orientation(side, neutral, null, "stop").key, "reposition");
+  assert.equal(orientation({...side, alpha: 20}, sideNeutral, null).key, "cabinLeft");
+  assert.equal(orientation({...side, alpha: 340}, sideNeutral, null).key, "cabinRight");
+  assert.equal(orientation({...side, alpha: null, beta: 17}, sideNeutral, null).key, "cabinLeft");
+  assert.equal(orientation({...side, alpha: null, beta: -17}, sideNeutral, null).key, "cabinRight");
+  const flat = {alpha: 359, beta: 0, gamma: 0};
+  const flatNeutral = calibrate(poses([{}, {}, {}, {}, {}], flat));
+  assert.equal(orientation({...flat, alpha: 16}, flatNeutral, null).key, "cabinLeft");
+  assert.equal(orientation({...flat, alpha: 341}, flatNeutral, null).key, "cabinRight");
+  assert.equal(orientation(flat, flatNeutral, {alpha: 24}, "cabinRight").key, "stop");
+});
+test("volver al cero físico cancela el movimiento aunque el filtro todavía conserve el giro", () => {
+  const reset = orientation(upright, neutral, {alpha: -25, beta: 18, gamma: 23}, "right");
+  assert.deepEqual(reset, {key: "stop", filtered: {alpha: 0, beta: 0, gamma: 0}});
+});
 test("proyecta el eje vertical según la orientación", () => {
   assert.ok(Math.abs(verticalAcceleration({x: 0, y: 7, z: 0}, {beta: 90, gamma: 0}) - 7) < 1e-8);
 });
@@ -48,10 +66,24 @@ test("reconoce sacudidas en ambas direcciones sin duplicar el frenado", () => {
   for (const [value, key] of [[6, "up"], [-6, "down"]]) {
     const shake = new ShakeEngine();
     assert.equal(shake.update(value, 0).busy, true);
-    assert.equal(shake.update(-value, 35).key, undefined);
-    assert.equal(shake.update(-Math.sign(value) * 3.4, 72).key, key);
+    assert.equal(shake.update(-value, 20).key, undefined);
+    assert.equal(shake.update(-Math.sign(value) * 2.6, 45).key, key);
     assert.equal(shake.update(value, 200).key, undefined);
+    assert.equal(shake.update(-value, 900).busy, false);
+    assert.equal(shake.update(0, 920).busy, false);
+    assert.equal(shake.update(0, 1050).busy, false);
+    assert.equal(shake.update(value, 1075).busy, true);
   }
+});
+test("una sacudida hacia arriba se conserva cuando cambia la orientación durante el frenado", () => {
+  const shake = new ShakeEngine();
+  const initial = shakeSample({linear: {x: 4, y: 4, z: 0}}, upright, null);
+  assert.equal(shake.update(initial.vertical, 0, {length: initial.length}).busy, true);
+  const raised = {alpha: 10, beta: 155, gamma: 0};
+  const axis = worldUp(raised);
+  const brake = Object.fromEntries(Object.entries(axis).map(([key, value]) => [key, -2.7 * value]));
+  const end = shakeSample({linear: brake}, raised, null);
+  assert.equal(shake.update(end.vertical, 85, {length: end.length}).key, "up");
 });
 test("estima aceleración vertical solo con una gravedad calibrada y coherente", () => {
   const tilted = {...upright, beta: 68};
@@ -77,7 +109,7 @@ test("estima aceleración vertical solo con una gravedad calibrada y coherente",
 test("una sacudida incompleta expira", () => {
   const shake = new ShakeEngine();
   shake.update(6, 0);
-  assert.equal(shake.update(-6, 301).expired, true);
+  assert.equal(shake.update(-6, 351).expired, true);
 });
 test("espera estabilidad y no reenvía el mismo movimiento", async () => {
   const sent = [];
@@ -129,5 +161,16 @@ test("neutral y conflicto desarman sin repetir movimientos o STOP", async () => 
   controller.start();
   await controller.update("conflict", 1000);
   assert.equal(controller.armed, false);
-  assert.deepEqual(sent, ["left", "stop"]);
+  controller.stop("Ya desarmado");
+  assert.deepEqual(sent, ["left", "stop", "stop"]);
+});
+
+test("soltar en reposo emite un STOP único por habilitación", () => {
+  const sent = [];
+  const controller = new CommandController({send: async key => sent.push(key), onState() {}, stability: 250});
+  controller.start();
+  controller.stop("Soltó el control en neutral");
+  controller.stop("Perdió la captura del puntero");
+  assert.deepEqual(sent, ["stop"]);
+  assert.equal(controller.armed, false);
 });

@@ -13,25 +13,32 @@ export function worldUp({beta, gamma}) {
 export function phonePose(sample) {
   if (!sample || !Number.isFinite(sample.beta) || !Number.isFinite(sample.gamma)) return null;
   const up = worldUp(sample);
-  if (up.y < 0.3) return null;
+  const flat = Math.abs(up.z) >= 0.88;
+  const sideways = Math.abs(up.x) > Math.abs(up.y);
+  const posture = flat ? (up.z > 0 ? "faceUp" : "faceDown")
+    : sideways ? (up.x > 0 ? "sideX" : "sideNegativeX")
+      : up.y >= 0 ? "upright" : "inverted";
 
-  // Proyectar la normal de la pantalla elimina el efecto de girar el teléfono como un volante.
-  const g = sample.gamma * radians;
-  const azimuth = Math.atan2(-up.y * Math.cos(g), Math.sin(g)) / radians;
+  // Con la pantalla plana se proyecta su borde superior, porque su normal apunta al cielo.
+  const gamma = sample.gamma * radians;
+  const azimuth = flat ? Math.sign(Math.cos(sample.beta * radians)) * 90
+    : Math.atan2(-up.y * Math.cos(gamma), Math.sin(gamma)) / radians;
+  const roll = flat ? null : -Math.atan2(up.x, up.y) / radians;
   return {
+    posture,
     alpha: Number.isFinite(sample.alpha) ? wrap(azimuth + sample.alpha) : null,
-    beta: Math.atan2(up.z, Math.hypot(up.x, up.y)) / radians,
-    gamma: -Math.atan2(up.x, up.y) / radians
+    beta: flat ? null : Math.atan2(up.z, Math.hypot(up.x, up.y)) / radians,
+    gamma: roll
   };
 }
 
 export function calibrate(samples) {
   if (samples.length < 5 || samples.at(-1).time - samples[0].time < 350) return null;
-  if (samples.some(sample => worldUp(sample).y < 0.5)) return null;
   const poses = samples.map(phonePose);
-  if (poses.some(pose => !pose)) return null;
+  const posture = poses[0]?.posture;
+  if (!posture || poses.some(pose => pose?.posture !== posture)) return null;
 
-  const neutral = {};
+  const neutral = {posture};
   for (const axis of ["alpha", "beta", "gamma"]) {
     if (poses.some(pose => pose[axis] === null)) {
       neutral[axis] = null;
@@ -54,24 +61,33 @@ const definitions = [
 export function orientation(sample, neutral, previous, active) {
   const pose = phonePose(sample);
   if (!pose) return {filtered: {}, key: "conflict"};
+  if (pose.posture !== neutral.posture) return {filtered: {}, key: "reposition"};
 
   const filtered = {};
-  const candidates = [];
+  const offsets = {};
+  const candidates = new Map();
+  const sideways = pose.posture === "sideX" || pose.posture === "sideNegativeX";
   for (const [axis, threshold, positive, negative] of definitions) {
-    if (pose[axis] === null || neutral[axis] === null) continue;
+    if (pose[axis] === null || neutral[axis] === null || (sideways && axis === "beta")) continue;
     // El rumbo matemático aumenta en sentido contrario al giro hacia la derecha.
     const offset = axis === "alpha" ? neutral[axis] - pose[axis] : pose[axis] - neutral[axis];
     const value = wrap(offset);
+    offsets[axis] = value;
     const prior = previous?.[axis] ?? value;
     filtered[axis] = wrap(prior + 0.44 * wrap(value - prior));
-    const key = filtered[axis] >= 0 ? positive : negative;
+    const key = sideways && axis === "gamma"
+      ? filtered[axis] >= 0 ? "cabinRight" : "cabinLeft"
+      : filtered[axis] >= 0 ? positive : negative;
     if (Math.abs(filtered[axis]) >= threshold - (active === key ? settings.hysteresis : 0)) {
-      candidates.push({key, strength: Math.abs(filtered[axis]) / threshold});
+      const strength = Math.abs(filtered[axis]) / threshold;
+      candidates.set(key, Math.max(strength, candidates.get(key) ?? 0));
     }
   }
 
-  candidates.sort((first, second) => second.strength - first.strength);
-  const [strongest, second] = candidates;
-  const conflict = second && strongest.strength < second.strength * 1.4;
-  return {filtered, key: conflict ? "conflict" : strongest?.key ?? "stop"};
+  if (Object.values(offsets).every(value => Math.abs(value) <= 3.5)) {
+    return {filtered: offsets, key: "stop"};
+  }
+  const [strongest, second] = [...candidates].sort((first, second) => second[1] - first[1]);
+  const conflict = second && strongest[1] < second[1] * 1.4;
+  return {filtered, key: conflict ? "conflict" : strongest?.[0] ?? "stop"};
 }

@@ -31,24 +31,31 @@ export function shakeSample(motion, orientation, calibratedGravity) {
   return {vertical, length};
 }
 
-const maxPhaseMs = 300;
+const maxPhaseMs = 350;
 
 export class ShakeEngine {
   phase = null;
   blockedUntil = 0;
+  quietSince = null;
 
   expire(time) {
     if (!this.phase || time - this.phase.time <= maxPhaseMs) return false;
     this.phase = null;
     this.blockedUntil = time + 800;
+    this.quietSince = null;
     return true;
   }
 
   update(value, time, {length = Math.abs(value), estimated = false} = {}) {
-    if (time < this.blockedUntil) return {busy: false};
+    if (this.blockedUntil) {
+      this.quietSince = length < 2 ? (this.quietSince ?? time) : null;
+      if (time < this.blockedUntil || this.quietSince === null || time - this.quietSince < 120) return {busy: false};
+      this.blockedUntil = 0;
+    }
     if (this.expire(time)) return {busy: false, expired: true};
-    const threshold = this.phase ? 3 : estimated ? 5.1 : 4.3;
-    if (!Number.isFinite(value) || Math.abs(value) < threshold || Math.abs(value) < length * 0.65) {
+    const threshold = this.phase ? 2.2 : estimated ? 4.6 : 3.6;
+    const verticalShare = this.phase ? 0.42 : 0.5;
+    if (!Number.isFinite(value) || Math.abs(value) < threshold || Math.abs(value) < length * verticalShare) {
       return {busy: Boolean(this.phase)};
     }
     const sign = Math.sign(value);
@@ -56,9 +63,10 @@ export class ShakeEngine {
       this.phase = {sign, time};
       return {busy: true};
     }
-    if (sign === this.phase.sign || time - this.phase.time < 50) return {busy: true};
+    if (sign === this.phase.sign || time - this.phase.time < 30) return {busy: true};
     this.phase = null;
     this.blockedUntil = time + 800;
+    this.quietSince = null;
     return {busy: false, key: sign < 0 ? "up" : "down"};
   }
 }

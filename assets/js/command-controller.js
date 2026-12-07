@@ -15,10 +15,11 @@ export class CommandController {
   }
 
   stop(reason, force = false) {
-    const shouldSend = this.active !== "stop" || (force && !this.stopping);
+    const wasEnabled = this.armed || this.active !== "stop";
+    const shouldSend = (wasEnabled || force) && !this.stopping;
     this.armed = false;
     this.candidate = null;
-    this.generation++;
+    if (wasEnabled) this.generation++;
     this.active = "stop";
     this.onState("DESARMADO", reason);
     // Esperar la respuesta en curso evita que un movimiento ya enviado adelante a STOP.
@@ -26,6 +27,10 @@ export class CommandController {
       this.stopNeeded = true;
       this.flushStop();
     }
+  }
+
+  clearCandidate() {
+    this.candidate = null;
   }
 
   async flushStop() {
