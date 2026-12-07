@@ -32,6 +32,8 @@ export function shakeSample(motion, orientation, calibratedGravity) {
 }
 
 const maxPhaseMs = 350;
+const confirmationMs = 12;
+const launchWindowMs = 120;
 
 export class ShakeEngine {
   phase = null;
@@ -39,8 +41,10 @@ export class ShakeEngine {
   quietSince = null;
 
   expire(time) {
-    if (!this.phase || time - this.phase.time <= maxPhaseMs) return false;
+    if (!this.phase || time - this.phase.time <= (this.phase.confirmed ? maxPhaseMs : launchWindowMs)) return false;
+    const {confirmed} = this.phase;
     this.phase = null;
+    if (!confirmed) return false;
     this.blockedUntil = time + 800;
     this.quietSince = null;
     return true;
@@ -53,20 +57,31 @@ export class ShakeEngine {
       this.blockedUntil = 0;
     }
     if (this.expire(time)) return {busy: false, expired: true};
-    const threshold = this.phase ? 2.2 : estimated ? 4.6 : 3.6;
-    const verticalShare = this.phase ? 0.42 : 0.5;
-    if (!Number.isFinite(value) || Math.abs(value) < threshold || Math.abs(value) < length * verticalShare) {
+    const launchThreshold = estimated ? 4.6 : 3.6;
+    const magnitude = Math.abs(value);
+    const sign = Math.sign(value);
+    const strongLaunch = magnitude >= launchThreshold && magnitude >= length * 0.5;
+    if (!this.phase) {
+      if (strongLaunch) this.phase = {sign, time, confirmed: false};
       return {busy: Boolean(this.phase)};
     }
-    const sign = Math.sign(value);
-    if (!this.phase) {
-      this.phase = {sign, time};
+    const elapsed = time - this.phase.time;
+    if (!this.phase.confirmed) {
+      if (sign === this.phase.sign && magnitude >= launchThreshold * 0.7 &&
+          magnitude >= length * 0.5 && elapsed >= confirmationMs) {
+        this.phase.confirmed = true;
+      } else if (sign !== this.phase.sign && strongLaunch) {
+        this.phase = {sign, time, confirmed: false};
+      }
       return {busy: true};
     }
-    if (sign === this.phase.sign || time - this.phase.time < 30) return {busy: true};
+    if (sign === this.phase.sign || elapsed < 30 || !(magnitude >= 2.2 && magnitude >= length * 0.42)) {
+      return {busy: true};
+    }
+    const key = this.phase.sign > 0 ? "up" : "down";
     this.phase = null;
     this.blockedUntil = time + 800;
     this.quietSince = null;
-    return {busy: false, key: sign < 0 ? "up" : "down"};
+    return {busy: false, key};
   }
 }

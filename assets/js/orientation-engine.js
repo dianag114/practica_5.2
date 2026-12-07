@@ -76,67 +76,29 @@ export function orientation(sample, neutral, previous, active) {
   return {filtered, key: conflict ? "conflict" : strongest?.key ?? "stop"};
 }
 
-function horizontalReference(sample) {
-  if (!sample) return null;
-  const up = worldUp(sample);
-  if (Math.abs(up.z) >= 0.83) return "top";
-  return Math.abs(up.x) >= 0.6 && Math.abs(up.x) > Math.abs(up.y) ? "screen" : null;
-}
-
-function horizontalPose(sample, reference) {
-  const up = worldUp(sample);
-  const gamma = sample.gamma * radians;
-  const effectiveAzimuth = reference === "top"
-    ? Math.sign(Math.cos(sample.beta * radians)) * 90
-    : Math.atan2(-up.y * Math.cos(gamma), Math.sin(gamma)) / radians;
-  return {
-    alpha: Number.isFinite(sample.alpha) ? wrap(effectiveAzimuth + sample.alpha) : null,
-    gamma: reference === "screen" ? -Math.atan2(up.x, up.y) / radians : null
-  };
+export function flatCabinHeading(sample, minimumUp = 0.85) {
+  if (!sample || !Number.isFinite(sample.alpha) || !(worldUp(sample).z >= minimumUp)) return null;
+  // En esta postura el borde superior apunta al rumbo α + 90°.
+  return wrap(sample.alpha + 90);
 }
 
 export function calibrateCabin(samples) {
   if (samples.length < 5 || samples.at(-1).time - samples[0].time < 350) return null;
-  const reference = horizontalReference(samples.at(-1));
-  if (!reference || samples.some(sample => horizontalReference(sample) !== reference)) return null;
-  const poses = samples.map(sample => horizontalPose(sample, reference));
-  const neutral = {reference};
-
-  for (const axis of ["alpha", "gamma"]) {
-    if (poses.some(pose => pose[axis] === null)) {
-      neutral[axis] = null;
-      continue;
-    }
-    const origin = poses[0][axis];
-    const offsets = poses.map(pose => wrap(pose[axis] - origin));
-    if (Math.max(...offsets) - Math.min(...offsets) > 5) return null;
-    neutral[axis] = wrap(origin + offsets.reduce((sum, value) => sum + value, 0) / offsets.length);
-  }
-  return neutral.alpha === null && neutral.gamma === null ? null : neutral;
+  const headings = samples.map(sample => flatCabinHeading(sample, 0.90));
+  if (headings.some(heading => heading === null)) return null;
+  const offsets = headings.map(heading => wrap(heading - headings[0]));
+  if (Math.max(...offsets) - Math.min(...offsets) > 5) return null;
+  return {alpha: wrap(headings[0] + offsets.reduce((sum, value) => sum + value, 0) / offsets.length)};
 }
 
 export function cabinOrientation(sample, neutral, previous, active) {
-  const up = worldUp(sample);
-  if ((neutral.reference === "top" && Math.abs(up.z) < 0.65) ||
-      (neutral.reference === "screen" && Math.abs(up.x) < 0.45)) return {filtered: {}, key: "conflict"};
+  const heading = flatCabinHeading(sample);
+  if (heading === null) return {filtered: {}, key: "conflict"};
 
-  const pose = horizontalPose(sample, neutral.reference);
-  const filtered = {};
-  const candidates = [];
-  for (const [axis, threshold, sign] of [
-    ["alpha", settings.yawThreshold, -1], ["gamma", settings.tiltThreshold, 1]
-  ]) {
-    if (pose[axis] === null || neutral[axis] === null) continue;
-    const offset = wrap(sign * (pose[axis] - neutral[axis]));
-    const prior = previous?.[axis] ?? offset;
-    filtered[axis] = Math.abs(offset) <= 3 ? offset : wrap(prior + 0.44 * wrap(offset - prior));
-    const key = filtered[axis] > 0 ? "cabinRight" : "cabinLeft";
-    if (Math.abs(filtered[axis]) >= threshold - (active === key ? settings.hysteresis : 0)) {
-      candidates.push({key, strength: Math.abs(filtered[axis]) / threshold});
-    }
-  }
-  candidates.sort((first, second) => second.strength - first.strength);
-  const [first, second] = candidates;
-  const conflict = second && first.key !== second.key && first.strength < second.strength * 1.4;
-  return {filtered, key: conflict ? "conflict" : first?.key ?? "stop"};
+  const offset = wrap(neutral.alpha - heading);
+  const prior = previous?.alpha ?? offset;
+  const alpha = Math.abs(offset) <= 3 ? offset : wrap(prior + 0.44 * wrap(offset - prior));
+  const key = alpha > 0 ? "cabinRight" : "cabinLeft";
+  const threshold = settings.yawThreshold - (active === key ? settings.hysteresis : 0);
+  return {filtered: {alpha}, key: Math.abs(alpha) >= threshold ? key : "stop"};
 }

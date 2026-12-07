@@ -1,6 +1,6 @@
 import {settings, remote, labels, gestures} from "./config.js";
 import {SensorManager} from "./sensor-manager.js";
-import {calibrate, calibrateCabin, cabinOrientation, orientation, phonePose} from "./orientation-engine.js";
+import {calibrate, calibrateCabin, cabinOrientation, flatCabinHeading, orientation, phonePose, wrap} from "./orientation-engine.js";
 import {ShakeEngine, calibrateGravity, shakeSample} from "./shake-engine.js";
 import {CommandController} from "./command-controller.js";
 import {ApiClient, secureUrl} from "./api-client.js";
@@ -16,6 +16,7 @@ let gravityPairs = [];
 let calibratedGravity = null;
 let observedShake = null;
 let bucketMotion = null;
+let cabinMotion = null;
 let stopNoticeUntil = 0;
 let input = "off";
 let sensorMode = "drive";
@@ -36,6 +37,13 @@ const sensor = new SensorManager(value => {
   pose = sensorMode === "drive" ? phonePose(value) : value;
   if (pose) samples = [...samples.filter(item => value.time - item.time <= settings.neutralTime), value];
   else samples = [];
+  if (sensorMode === "cabin") {
+    const heading = flatCabinHeading(value);
+    if (heading === null) cabinMotion = null;
+    else if (!cabinMotion || Math.abs(wrap(heading - cabinMotion.heading)) >= 1.8) {
+      cabinMotion = {heading, time: value.time};
+    }
+  }
 }, value => {
   motion = value;
   if (!latest(value.time) || Math.abs(value.time - sample.time) > 150) return;
@@ -130,6 +138,7 @@ function resetInput() {
   sample = pose = motion = neutral = filtered = null;
   samples = gravityPairs = [];
   calibratedGravity = observedShake = bucketMotion = null;
+  cabinMotion = null;
   neutralSince = null;
   shake = new ShakeEngine();
   write("calibration", "Postura sin calibrar");
@@ -203,7 +212,7 @@ function tick() {
   }
 
   const limitations = [
-    sensorMode === "drive" && pose.alpha === null && "giro de cabina no disponible",
+    sensorMode !== "bucket" && pose.alpha === null && "giro de cabina no disponible",
     sensorMode === "bucket" && !shakeAvailable && "aceleración vertical no disponible"
   ].filter(Boolean);
   write("sensor", "Lecturas activas" + (limitations.length ? " · " + limitations.join(" · ") : ""));
@@ -212,7 +221,7 @@ function tick() {
   }
   if (!neutral && !captureNeutral(now)) {
     write("calibration", sensorMode === "cabin"
-      ? "Pon el celular de lado o plano y mantenlo quieto."
+      ? "Acuesta el celular con la pantalla hacia arriba y déjalo quieto."
       : "Mantén el celular vertical y quieto para calibrar.");
     write("control-hint", "Esperando la postura neutral.");
     return;
@@ -241,6 +250,18 @@ function tick() {
       ? "Listo. Mantén presionado para mover."
       : "Vuelve a neutral y vuelve a presionar.");
   if (!held || !control.armed) return;
+  if (sensorMode === "cabin" && control.active !== "stop" && cabinMotion && now - cabinMotion.time >= 380) {
+    release("Teléfono en reposo");
+    // El rumbo en reposo sirve de centro para el próximo giro.
+    neutral = filtered = null;
+    neutralSince = null;
+    return;
+  }
+  if (sensorMode === "bucket" && shaken && bucketIsQuiet(now) &&
+      shake.quietSince !== null && now - shake.quietSince >= 160) {
+    release("Teléfono en reposo");
+    return;
+  }
   if (shaken || touchActive) {
     if (now >= pulseUntil || (touchActive && key !== "stop")) release("Fin de pulso");
     return;

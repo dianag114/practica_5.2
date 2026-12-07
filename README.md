@@ -12,7 +12,7 @@ GitHub Pages requiere habilitar **Deploy from a branch** con `main` y `/ (root)`
 ## Prueba local
 
 1. Desde la raíz del repositorio ejecuta `python3 -m http.server 5500` y abre `http://localhost:5500/`. En Windows puedes usar `py`. Desde un teléfono, abre la URL pública HTTPS en Safari o Chrome. Concede el permiso de movimiento cuando el navegador lo solicite.
-2. Pulsa **Activar sensores**. En **Control del teléfono**, deja **Orugas · Vertical** para avanzar, retroceder y girar las orugas. Para girar la cabina con el celular de lado o plano elige **Cabina · Horizontal**. Para sacudir hacia arriba o abajo, elige **Pala · Sacudidas** y parte con el celular en vertical.
+2. Pulsa **Activar sensores**. En **Control del teléfono**, deja **Orugas · Vertical** para avanzar, retroceder y girar las orugas. Para girar la cabina elige **Cabina · Horizontal** y acuesta el celular con la pantalla hacia arriba. Para sacudir hacia arriba o abajo, elige **Pala · Sacudidas** y parte con el celular en vertical.
 3. Deja quieto el teléfono al elegir la función. Cuando indique **Listo**, mantén presionado **Mantener para habilitar** y haz el movimiento. Suelta entre movimientos. En el teclado puedes mantener Espacio o Enter con el foco en la habilitación. Esc activa **DETENER**.
 4. En computadora pulsa **Simular en escritorio**. Cada botón de la simulación ejecuta una acción breve y termina en **DETENER**.
 
@@ -20,14 +20,14 @@ GitHub Pages requiere habilitar **Deploy from a branch** con `main` y `/ (root)`
 | --- | --- | --- |
 | Alejar de ti el borde superior o acercarlo | Avanzar o retroceder | Inclinación frontal |
 | Inclinar el borde superior a la izquierda o derecha | Girar las orugas hacia ese lado | Inclinación lateral |
-| Girar el teléfono horizontal a la izquierda o derecha | Girar la cabina hacia ese lado | Giro horizontal o giro en el plano de la pantalla al sostenerlo de lado |
+| Girar el borde superior hacia la izquierda o derecha con la pantalla hacia arriba | Girar la cabina hacia ese lado | Cambio de rumbo en el plano horizontal |
 | Elevar el teléfono hacia arriba y sacudir por encima del hombro | Subir la pala | Impulso vertical hacia arriba |
 | Sostener el teléfono vertical y sacudir hacia abajo | Bajar la pala | Impulso vertical hacia abajo |
-| Soltar la habilitación o regresar a neutral | Detener | Liberación del control u orientación calibrada |
+| Dejar de girar o sacudir, soltar la habilitación o regresar a neutral | Detener | Reposo, liberación del control u orientación calibrada |
 
-El panel muestra α, β y γ tal como los entrega el navegador. Orugas compara las inclinaciones con el cero calibrado en vertical. Cabina usa el borde superior como referencia con el celular plano y acepta el giro en el plano de la pantalla cuando el teléfono está de lado. Los umbrales son 8° para inclinaciones y 12° para giro horizontal, con histéresis de 2.5° y confirmación de 160 ms.
+El panel muestra α, β y γ tal como los entrega el navegador. Orugas compara las inclinaciones con el cero calibrado en vertical. Cabina usa el rumbo del borde superior con el celular acostado, con la pantalla hacia arriba. Los umbrales son 8° para inclinaciones y 12° para giro horizontal, con histéresis de 2.5° y confirmación de 160 ms. En Cabina, 380 ms sin cambios apreciables de rumbo detienen el movimiento y guardan un nuevo cero antes de la siguiente pulsación.
 
-La sacudida usa un impulso vertical de 3.6 m/s² con aceleración lineal o 4.6 m/s² con gravedad calibrada. El frenado de al menos 2.2 m/s² debe llegar entre 30 y 350 ms. La acción dura 500 ms y requiere una pausa de 800 ms con al menos 120 ms de reposo antes de otra sacudida. Se proyecta la aceleración en el eje vertical del mundo a medida que cambia el ángulo del teléfono. Cuando solo hay orientación, funcionan las inclinaciones y el giro en el plano de la pantalla al sostenerlo de lado. El giro horizontal requiere lectura de α.
+La sacudida usa un impulso vertical de 3.6 m/s² con aceleración lineal o 4.6 m/s² con gravedad calibrada. El detector confirma la dirección en dos lecturas y asigna el movimiento según el impulso inicial. El frenado de al menos 2.2 m/s² debe llegar entre 30 y 350 ms. El movimiento de pala termina tras 160 ms de reposo o un máximo de 500 ms. El siguiente impulso requiere una pausa de 800 ms con al menos 120 ms de reposo. Se proyecta la aceleración en el eje vertical del mundo a medida que cambia el ángulo del teléfono. Las inclinaciones funcionan con lecturas de orientación y el giro horizontal requiere también la lectura de α.
 
 El control se desarma al perder la orientación, detectar un conflicto, liberar la habilitación o cambiar de pestaña. Cambiar la función guarda un cero nuevo y exige una pulsación nueva. La pérdida de aceleración interrumpe un pulso de sacudida y desarma el control remoto.
 

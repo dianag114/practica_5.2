@@ -41,18 +41,16 @@ test("la orientación parcial permite inclinar aunque falte alpha", () => {
   assert.equal(orientation({...upright, alpha: null, beta: 75}, partial, null).key, "forward");
   assert.equal(orientation({...upright, alpha: 15}, partial, null).key, "stop");
 });
-test("gira la cabina al sostener el teléfono de lado o con la pantalla hacia arriba", () => {
-  const side = {alpha: 0, beta: 0, gamma: 90};
-  const sideNeutral = calibrateCabin(poses([{}, {}, {}, {}, {}], side));
-  assert.equal(cabinOrientation({...side, alpha: 20}, sideNeutral, null).key, "cabinLeft");
-  assert.equal(cabinOrientation({...side, alpha: 340}, sideNeutral, null).key, "cabinRight");
-  assert.equal(cabinOrientation({...side, alpha: null, beta: 17}, sideNeutral, null).key, "cabinLeft");
-  assert.equal(cabinOrientation({...side, alpha: null, beta: -17}, sideNeutral, null).key, "cabinRight");
+test("la cabina distingue ambos giros acostada, ignora balanceo y rechaza otras posturas", () => {
   const flat = {alpha: 359, beta: 0, gamma: 0};
   const flatNeutral = calibrateCabin(poses([{}, {}, {}, {}, {}], flat));
   assert.equal(cabinOrientation({...flat, alpha: 16}, flatNeutral, null).key, "cabinLeft");
   assert.equal(cabinOrientation({...flat, alpha: 341}, flatNeutral, null).key, "cabinRight");
+  assert.equal(cabinOrientation({...flat, beta: 12, gamma: -10}, flatNeutral, null).key, "stop");
   assert.equal(cabinOrientation(flat, flatNeutral, {alpha: 24}, "cabinRight").key, "stop");
+  assert.equal(cabinOrientation({...flat, alpha: 20, gamma: 90}, flatNeutral, null).key, "conflict");
+  assert.equal(calibrateCabin(poses([{}, {}, {}, {}, {}], {beta: 0, gamma: 90})), null);
+  assert.equal(calibrateCabin(poses([{}, {}, {}, {}, {}], {beta: 180, gamma: 0})), null);
   assert.equal(calibrateCabin(poses([{}, {}, {}, {}, {}])), null);
 });
 test("la inclinación frontal pronunciada sigue siendo avance en modo orugas", () => {
@@ -69,6 +67,7 @@ test("reconoce sacudidas en ambas direcciones sin duplicar el frenado", () => {
   for (const [value, key] of [[6, "up"], [-6, "down"]]) {
     const shake = new ShakeEngine();
     assert.equal(shake.update(value, 0).busy, true);
+    assert.equal(shake.update(value * 0.7, 15).busy, true);
     assert.equal(shake.update(-value, 20).key, undefined);
     assert.equal(shake.update(-Math.sign(value) * 2.6, 45).key, key);
     assert.equal(shake.update(value, 200).key, undefined);
@@ -78,10 +77,24 @@ test("reconoce sacudidas en ambas direcciones sin duplicar el frenado", () => {
     assert.equal(shake.update(value, 1075).busy, true);
   }
 });
+test("un pico inicial o la frenada de un solo cuadro no invierten la sacudida", () => {
+  for (const direction of [1, -1]) {
+    const shake = new ShakeEngine();
+    shake.update(-direction * 4, 0);
+    assert.equal(shake.update(direction * 5, 20).key, undefined);
+    assert.equal(shake.update(direction * 5, 42).key, undefined);
+    assert.equal(shake.update(-direction * 2.8, 74).key, direction > 0 ? "up" : "down");
+  }
+  const spike = new ShakeEngine();
+  spike.update(4, 0);
+  assert.equal(spike.update(-2.8, 45).key, undefined);
+  assert.deepEqual(spike.update(0, 132), {busy: false});
+});
 test("una sacudida hacia arriba se conserva cuando cambia la orientación durante el frenado", () => {
   const shake = new ShakeEngine();
   const initial = shakeSample({linear: {x: 4, y: 4, z: 0}}, upright, null);
   assert.equal(shake.update(initial.vertical, 0, {length: initial.length}).busy, true);
+  assert.equal(shake.update(initial.vertical, 32, {length: initial.length}).busy, true);
   const raised = {alpha: 10, beta: 155, gamma: 0};
   const axis = worldUp(raised);
   const brake = Object.fromEntries(Object.entries(axis).map(([key, value]) => [key, -2.7 * value]));
@@ -112,6 +125,7 @@ test("estima aceleración vertical solo con una gravedad calibrada y coherente",
 test("una sacudida incompleta expira", () => {
   const shake = new ShakeEngine();
   shake.update(6, 0);
+  shake.update(5, 30);
   assert.equal(shake.update(-6, 351).expired, true);
 });
 test("espera estabilidad y no reenvía el mismo movimiento", async () => {

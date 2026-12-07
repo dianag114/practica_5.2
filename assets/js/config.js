@@ -29,9 +29,9 @@ export const gestures = [
   ["reverse", "Acercar a ti el borde superior", "Inclinación frontal"],
   ["left", "Inclinar el borde superior a tu izquierda", "Inclinación lateral"],
   ["right", "Inclinar el borde superior a tu derecha", "Inclinación lateral"],
-  ["cabinLeft", "Con el celular horizontal, gira hacia tu izquierda", "Giro de cabina"],
-  ["cabinRight", "Con el celular horizontal, gira hacia tu derecha", "Giro de cabina"],
-  ["up", "Sacude hacia arriba mientras lo elevas por encima del hombro", "Impulso hacia arriba"],
-  ["down", "Sostén el celular vertical y sacude hacia abajo", "Impulso hacia abajo"],
-  ["stop", "Suelta la habilitación o vuelve a la postura calibrada", ""]
+  ["cabinLeft", "Con la pantalla hacia arriba, gira el borde superior a tu izquierda", "Giro de cabina"],
+  ["cabinRight", "Con la pantalla hacia arriba, gira el borde superior a tu derecha", "Giro de cabina"],
+  ["up", "Desde reposo, inicia la sacudida hacia arriba", "Impulso hacia arriba"],
+  ["down", "Desde reposo, inicia la sacudida hacia abajo", "Impulso hacia abajo"],
+  ["stop", "Deja de girar o sacudir el teléfono, vuelve a neutral o suelta la habilitación", ""]
 ];
