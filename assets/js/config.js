@@ -3,19 +3,18 @@ export const settings = {
   stability: 250,
   neutralTime: 450,
   pulse: 500,
+  reconnectDelays: [1000, 2000, 4000],
   // Ajustar los signos después de la prueba en el teléfono.
   signs: {alpha: 1, beta: 1, gamma: 1, vertical: 1}
 };
 
 export const remote = {
-  healthPath: "/health",
   databasePath: "/api/diagnostico/rds",
   vehiclePath: "/api/vehiculos/{vehicleId}",
   catalogPath: "/api/vehiculos/{vehicleId}/comandos",
   historyPath: "/api/vehiculos/{vehicleId}/historial",
   motionPath: "/api/v1/vehiculos/{vehicleId}/mover",
-  stopPath: "/api/v1/vehiculos/{vehicleId}/detener",
-  touch: []
+  stopPath: "/api/v1/vehiculos/{vehicleId}/detener"
 };
 
 export const labels = {

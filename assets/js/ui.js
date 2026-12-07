@@ -1,5 +1,8 @@
 export const byId = id => document.getElementById(id);
-export const write = (id, text) => { byId(id).textContent = text; };
+export function write(id, text) {
+  const element = byId(id);
+  if (element.textContent !== text) element.textContent = text;
+}
 
 export function log(message) {
   const row = document.createElement("li");
@@ -10,19 +13,28 @@ export function log(message) {
 }
 
 const fields = [
-  ["α · Z", "alpha", "°"], ["β · X", "beta", "°"], ["γ · Y", "gamma", "°"],
+  ["α · Giro Z", "alpha", "°"], ["β · Inclinación X", "beta", "°"], ["γ · Inclinación Y", "gamma", "°"],
   ["Aceleración X", "x", " m/s²"], ["Aceleración Y", "y", " m/s²"], ["Aceleración Z", "z", " m/s²"],
   ["Con gravedad X", "gx", " m/s²"], ["Con gravedad Y", "gy", " m/s²"], ["Con gravedad Z", "gz", " m/s²"]
 ];
 
+export function icon(name) {
+  const element = document.createElement("i");
+  element.dataset.lucide = name;
+  element.setAttribute("aria-hidden", "true");
+  return element;
+}
+
 export function initReadings() {
   for (const [name, key] of fields) {
+    const group = document.createElement("div");
     const caption = document.createElement("dt");
     const reading = document.createElement("dd");
     caption.textContent = name;
     reading.id = "reading-" + key;
     reading.textContent = "—";
-    byId("readings").append(caption, reading);
+    group.append(caption, reading);
+    byId("readings").append(group);
   }
 }
 

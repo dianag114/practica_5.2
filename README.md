@@ -2,64 +2,84 @@
 
 Diana Laura González Rivera · Ingeniería en Sistemas Computacionales
 
-Aplicación web independiente con HTML5, CSS3, Bootstrap 5 y JavaScript. Lee los sensores en el navegador, interpreta el movimiento y usa REST de FastAPI para mandar las órdenes. Los mensajes WSS y el historial de RDS se consultan por separado. Realiza esta práctica con la excavadora física desconectada.
+Aplicación web independiente para controlar una excavadora virtual con el giroscopio y el acelerómetro del teléfono. Usa HTML5, CSS3, Bootstrap 5 y módulos JavaScript. Los sensores se procesan en el navegador. La app inicia desarmada en modo local.
 
-| Movimiento | Acción | Lectura |
-|---|---|---|
-| Inclinar hacia adelante / atrás | Avanzar / retroceder | β |
-| Inclinar hacia la izquierda / derecha | Girar orugas a la izquierda / derecha | γ |
-| Rotar hacia la izquierda / derecha | Girar cabina a la izquierda / derecha | α |
-| Sacudir hacia arriba / abajo | Subir / bajar la pala | Aceleración vertical |
-| Regresar a neutral | Detener | Posición calibrada |
+- [Código fuente en GitHub](https://github.com/dianag114/practica_5.2)
+- [Aplicación HTTPS en GitHub Pages](https://dianag114.github.io/practica_5.2/)
 
-En DeviceOrientation, α corresponde al giro alrededor de Z del dispositivo. Haz el giro manteniendo el teléfono aproximadamente vertical y las inclinaciones cerca de neutral. Los signos de los ejes son valores iniciales y pueden invertirse en `js/config.js` tras comprobar la respuesta en el teléfono. Las inclinaciones, el giro y las sacudidas se evalúan por separado para evitar órdenes ambiguas.
+## Prueba local
 
-## Ejecutar y publicar
+1. Desde la raíz del repositorio ejecuta `python3 -m http.server 5500` y abre `http://localhost:5500/`. En Windows puedes usar `py`. Desde un teléfono, abre la URL pública HTTPS en Safari o Chrome. Concede el permiso de movimiento cuando el navegador lo solicite.
+2. Mantén el teléfono en vertical y pulsa **Activar sensores**. Comprueba las tres lecturas angulares y las tres de aceleración. Mantén la postura quieta durante un instante y pulsa **Calibrar**.
+3. Una vez guardada la postura, mantén presionado **Mantener para habilitar** y haz un movimiento de la guía. Vuelve a la postura neutral o suelta la habilitación para detener. En el teclado puedes mantener Espacio o Enter con el foco en la habilitación. Esc activa **DETENER**.
+4. En computadora pulsa **Simular en escritorio**. Cada botón de la simulación ejecuta una acción breve y termina en **DETENER**.
 
-1. Descomprime el ZIP. La raíz del proyecto contiene `index.html`. Ejecuta `npm test` con Node 20 o posterior. Para simular en computadora usa `python -m http.server 5500` y abre `http://localhost:5500`.
-2. Sube **el contenido de esa carpeta** a un repositorio nuevo de GitHub. En Vercel selecciona **Add New → Project**, importa el repositorio y elige **Other**. Usa la raíz que contiene `index.html` y deja sin configurar el comando de compilación.
-3. Abre la URL HTTPS de Vercel desde Safari o Chrome en el teléfono. Pulsa **Activar sensores**, concede permiso y mantén quieto el teléfono durante la calibración. Pulsa **Calibrar neutral**, espera en neutral y mantén presionado **Mantener para habilitar** mientras haces el gesto. Suelta y vuelve a neutral antes de otra prueba.
-4. Confirma que cambien α, β, γ y las lecturas de aceleración. Si el navegador entrega solo aceleración con gravedad, se muestran las lecturas y las sacudidas quedan deshabilitadas. El modo **LOCAL** permite ensayar sin iniciar sesión.
+| Movimiento del teléfono | Acción | Lectura relativa |
+| --- | --- | --- |
+| Inclinar hacia adelante o atrás | Avanzar o retroceder | β, eje X |
+| Inclinar hacia la izquierda o derecha | Girar las orugas hacia ese lado | γ, eje Y |
+| Girar horizontalmente a la izquierda o derecha | Girar la cabina hacia ese lado | α, eje Z |
+| Sacudir hacia arriba o abajo | Subir o bajar la pala | Aceleración vertical lineal |
+| Volver a la postura neutral | Detener | Orientación calibrada |
 
-## Usar la API de Diana
+La inclinación se filtra con una zona muerta de 10° y el giro de cabina con 15°. La histéresis es de 3° y la postura debe estabilizarse durante 250 ms. Para detectar una sacudida, el motor proyecta la aceleración lineal al eje vertical y comprueba un impulso de al menos 5 m/s² y su frenado entre 100 y 300 ms. Sigue un bloqueo de 800 ms y un pulso de 500 ms. Los signos iniciales se ajustan en `assets/js/config.js` tras comprobarlos en el teléfono.
 
-El [Swagger de EC2](http://44.193.57.221:8000/docs) confirmó estas operaciones. El servidor publicado debe exponer HTTPS y la ruta real de WebSocket sobre WSS. El navegador móvil bloquea REST en HTTP desde una página HTTPS.
+Algunos navegadores solo entregan aceleración con gravedad. En ese caso, el panel muestra esas lecturas y desactiva las sacudidas. Si faltan datos, se vuelven inválidos, hay conflicto o la pestaña se oculta, el control se desarma. Al pasar a horizontal, regresa a vertical y calibra de nuevo.
 
-| Función | Operación |
-|---|---|
+## Estructura
+
+```text
+practica-5-2-sensores-iot/
+├── index.html
+├── assets/
+│   ├── css/
+│   ├── js/
+│   ├── favicon/
+│   ├── fonts/
+│   ├── images/
+│   └── licenses/
+├── tests/
+├── package.json
+├── vercel.json
+└── README.md
+```
+
+| Módulo | Responsabilidad |
+| --- | --- |
+| `sensor-manager.js` | Permisos, lecturas de orientación y movimiento, marcas monotónicas y retiro de listeners. |
+| `orientation-engine.js` | Calibración, normalización circular de α, filtrado y gestos de inclinación y giro. |
+| `shake-engine.js` | Proyección vertical, clasificación del impulso y el frenado, y bloqueo. |
+| `command-controller.js` | Arbitraje, estabilidad, envío por transición, invalidación de respuestas tardías y STOP. |
+| `api-client.js` y `ws-client.js` | Adaptadores HTTPS y WSS con tiempo de espera y validación. |
+| `app.js`, `ui.js` y `simulator.js` | Coordinación de la sesión, lecturas, consola y vista de la excavadora virtual. |
+
+## Integración con AWS
+
+Para realizar la prueba remota con la excavadora física desconectada, revisa en Swagger desplegado el origen HTTPS, el ID del vehículo, el catálogo y el contrato de WSS. `assets/js/config.js` conserva las rutas documentadas en la versión anterior de la práctica. Comprueba que coincidan con tu instancia antes de enviar comandos.
+
+| Función | Contrato documentado previamente |
+| --- | --- |
 | Inicio de sesión | `POST /api/auth/login` con `email` y `password` |
-| Verificar sesión | `GET /api/me` |
-| Consultar vehículo | `GET /api/vehiculos/{id}` |
-| Consultar catálogo | `GET /api/vehiculos/{id}/comandos` |
-| Movimiento | `POST /api/v1/vehiculos/{id}/mover` con `{"id_comando": ID, "origen": "MANUAL"}` |
+| Sesión | `GET /api/me` |
+| Vehículo | `GET /api/vehiculos/{id}` |
+| Catálogo e historial | `GET /api/vehiculos/{id}/comandos` y `GET /api/vehiculos/{id}/historial` |
+| Movimiento | `POST /api/v1/vehiculos/{id}/mover` con `id_comando` y `origen` |
 | Detener | `POST /api/v1/vehiculos/{id}/detener` |
-| Diagnóstico de RDS | `GET /api/diagnostico/rds` |
-| Historial | `GET /api/vehiculos/{id}/historial` |
+| Diagnóstico opcional de RDS | `GET /api/diagnostico/rds` |
+| Eventos | URL WSS y formato de autenticación confirmados por el backend |
 
-1. Autoriza el origen exacto del frontend de Vercel en el servidor, tanto en CORS como en la validación de orígenes que produce el 403. Incluye el origen de Swagger si también harás login desde allí. Usa el esquema y hostname exactos, sin agregar rutas. Si el login expide una cookie, el cliente usa `credentials: "include"`. Para sesiones entre sitios verifica los atributos y la política de cookies del navegador, o publica frontend y API bajo el mismo sitio. Si el servidor admite Bearer, el cliente acepta un token temporal o lee `access_token` o `token` de la respuesta.
-2. En **Conexión remota**, escribe el HTTPS de la API, el ID del vehículo y tu sesión. Pulsa **Cargar catálogo** y asigna los ocho comandos activos. Usa `id_comando` del catálogo real. Si falta un comando para girar la cabina o mover la pala, confírmalo con tu backend antes de continuar.
-3. Escribe la ruta WSS de la instancia desplegada. Si el backend exige un mensaje inicial JSON, configura su formato. Usa el valor literal `{token}` en el campo donde va el token de la sesión. Indica campo y valor del mensaje de confirmación según el servidor. Conecta un observador independiente en Postman usando la misma URL y el protocolo que corresponda.
-4. Pulsa **Conectar WSS y habilitar modo remoto**. Con la excavadora desconectada, prueba cada gesto en el celular. Registra por separado respuesta REST, evento de movimiento del observador e historial. Un handshake exitoso o un mensaje de bienvenida acredita la conexión. Para acreditar un movimiento, compara el vehículo, comando o identificador de la operación y la hora independientemente.
-5. Si REST devuelve error o no llega un evento de movimiento, registra el resultado. Si el backend rechaza el envío sin dispositivo, la demostración requiere que el backend tenga un flujo de laboratorio que registre y publique eventos sin hardware. Los datos locales no acreditan REST, WSS ni RDS.
+Carga el catálogo y elige los ocho IDs reales. Para usar WSS introduce la URL verificada y el mensaje de sesión solo si el servidor lo exige. El marcador literal `{token}` permite usar un token temporal de la sesión en el campo documentado. Conecta también un cliente independiente como Postman. Para cada gesto y STOP, compara la solicitud, el estado HTTP y el evento por vehículo, código, identificador y hora, cuando existan esos campos. Un evento WSS acredita el registro del backend. La ejecución del dispositivo requiere validación independiente.
 
-El OpenAPI de EC2 contiene más operaciones que las listadas en la consigna, incluidas administración, soporte, demos y autenticación. La app integra las necesarias para la operación sensorial. Para acreditar las 21 del curso hace falta la lista de operaciones evaluadas. Evita ejecutar operaciones administrativas solo para completar un conteo.
+El panel desarma el control ante caída de WSS o de la red, intenta STOP si el canal REST permite la solicitud y requiere una nueva habilitación tras reconectar. El origen exacto del sitio debe estar autorizado en CORS y en las validaciones del servidor. Las claves privilegiadas deben permanecer en AWS. Un diagnóstico sin confirmar se muestra como **Sin verificar**.
 
-## Matriz de evidencia
+Para integrar luego con CONTROL, importa los motores de orientación y sacudidas y entrega su resultado al árbitro junto a las fuentes de joystick y visión. Usa una única fuente activa, desarma al cambiar de fuente y valida el watchdog y la temporización en el dispositivo antes de una futura conexión física.
 
-| Gesto | ID de catálogo | HTTP | Evento WSS de movimiento | Historial |
-|---|---|---|---|---|
-| Avanzar | | | | |
-| Retroceder | | | | |
-| Orugas izquierda | | | | |
-| Orugas derecha | | | | |
-| Cabina izquierda | | | | |
-| Cabina derecha | | | | |
-| Subir pala | | | | |
-| Bajar pala | | | | |
-| Detener en neutral y botón STOP | Ruta específica | | | |
+## Verificación
 
-Añade una captura con las lecturas reales del teléfono y otra del cliente WSS. Incluye los enlaces de GitHub y Vercel en la entrega. El repositorio incluye pruebas automatizadas de sensores, transiciones y del contrato REST mediante respuestas controladas. La validación desde un teléfono y el recorrido completo contra EC2, WSS y RDS requieren los endpoints desplegados y una sesión válida.
+`npm test` ejecuta las pruebas unitarias con Node.js 20 o posterior. El simulador y el flujo de sensores se comprobaron en Chromium con muestras sintéticas, incluido el cruce de α, ambos impulsos, el frenado, la liberación de la habilitación, el cambio de orientación, la pérdida de datos y la denegación de permiso. Quedan pendientes la validación en un teléfono físico y la confirmación de REST, WSS y RDS contra la instancia desplegada.
 
-## Observador WSS de movimientos
+## Créditos
 
-Para habilitar la ruta WSS automática en tu EC2, sigue [la instalación del adaptador](ec2/INSTALAR.md).
+Bootstrap 5.3.8, Lucide, Manrope y Space Grotesk se distribuyen con sus licencias en `assets/licenses/`. La imagen de portada se generó para la práctica.
+
+[DeviceOrientationEvent](https://developer.mozilla.org/es/docs/Web/API/DeviceOrientationEvent) · [DeviceMotionEvent](https://developer.mozilla.org/es/docs/Web/API/DeviceMotionEvent)

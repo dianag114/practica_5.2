@@ -1,6 +1,6 @@
 export function secureUrl(value, protocol) {
   const url = new URL(value);
-  if (url.protocol !== protocol || url.username || url.password || url.hash) {
+  if (url.protocol !== protocol || url.username || url.password || url.hash || url.search) {
     throw new Error("Comprueba el protocolo y la URL del servidor.");
   }
   return url;
@@ -8,12 +8,15 @@ export function secureUrl(value, protocol) {
 
 export class ApiClient {
   constructor(config, token) {
+    if (!Number.isSafeInteger(config.vehicleId) || config.vehicleId < 1) {
+      throw new Error("Escribe un ID de vehículo válido.");
+    }
     this.config = config;
     this.base = secureUrl(config.https, "https:");
     this.token = token;
   }
 
-  async request(path, options = {}) {
+  async request(path, options = {}, {allowEmpty = false} = {}) {
     if (!path?.startsWith("/") || path.startsWith("//")) throw new Error("Ruta REST pendiente de configurar.");
     const url = new URL(path.replaceAll("{vehicleId}", encodeURIComponent(this.config.vehicleId)), this.base);
     if (url.origin !== this.base.origin) throw new Error("Origen REST incorrecto.");
@@ -27,11 +30,18 @@ export class ApiClient {
     });
     const body = await response.text();
     let data = null;
-    try { data = JSON.parse(body); } catch { /* Algunas respuestas no traen JSON. */ }
+    let invalid = false;
+    if (body.trim()) {
+      try { data = JSON.parse(body); } catch {
+        invalid = true;
+      }
+    }
     if (!response.ok) {
       const detail = typeof data?.detail === "string" ? " · " + data.detail : "";
       throw new Error("REST HTTP " + response.status + detail);
     }
+    if (invalid) throw new Error("La API devolvió una respuesta inválida (HTTP " + response.status + ").");
+    if (data === null && !allowEmpty) throw new Error("La respuesta de la API no contiene datos JSON.");
     return {status: response.status, data};
   }
 
@@ -40,7 +50,7 @@ export class ApiClient {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({email, password})
-    });
+    }, {allowEmpty: true});
     const token = data?.access_token ?? data?.token;
     if (typeof token === "string" && token) this.token = token;
     await this.request("/api/me");
@@ -56,13 +66,13 @@ export class ApiClient {
   }
 
   send(key) {
-    if (key === "stop") return this.request(this.config.stopPath, {method: "POST"});
+    if (key === "stop") return this.request(this.config.stopPath, {method: "POST"}, {allowEmpty: true});
     const id = this.config.codes[key];
-    if (!id) throw new Error("Movimiento sin ID de catálogo confirmado.");
+    if (!Number.isSafeInteger(id) || id < 1) throw new Error("Movimiento sin ID de catálogo confirmado.");
     return this.request(this.config.motionPath, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({id_comando: id, origen: "MANUAL"})
-    });
+    }, {allowEmpty: true});
   }
 }

@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {ApiClient} from "../js/api-client.js";
-import {remote, gestures} from "../js/config.js";
-import {orientation} from "../js/orientation-engine.js";
+import {ApiClient} from "../assets/js/api-client.js";
+import {remote, gestures} from "../assets/js/config.js";
+import {orientation} from "../assets/js/orientation-engine.js";
+import {connectSocket} from "../assets/js/ws-client.js";
 
 test("envía IDs reales de catálogo y detiene por la ruta propia de EC2", async t => {
   const requests = [];
@@ -44,4 +45,44 @@ test("el mapeo sensorial cubre las seis direcciones, dos sacudidas y neutral", (
       {alpha: 1, beta: 1, gamma: 1}).key, key);
   }
   assert.deepEqual(gestures.map(row => row[0]), [...cases.slice(0, 6).map(row => row[1]), "up", "down", "stop"]);
+});
+
+test("rechaza el ID inválido y una respuesta HTTPS exitosa con JSON malformado", async t => {
+  const config = {...remote, https: "https://api.example.test"};
+  assert.throws(() => new ApiClient({...config, vehicleId: -1}), /ID de vehículo válido/);
+  t.mock.method(globalThis, "fetch", async () => new Response("página de error", {status: 200}));
+  const client = new ApiClient({...config, vehicleId: 3});
+  await assert.rejects(client.catalog(), /respuesta inválida/);
+});
+
+test("WSS espera la autenticación y reporta una sola caída", () => {
+  const calls = [];
+  const socket = new EventTarget();
+  socket.readyState = 0;
+  socket.send = payload => calls.push(JSON.parse(payload));
+  socket.close = () => { socket.readyState = 3; socket.dispatchEvent(new Event("close")); };
+  const config = {
+    wss: "wss://demo.example.test/ws/{vehicleId}", vehicleId: 3,
+    wsAuthMessage: {kind: "session"}, wsTokenField: "token",
+    wsReadyField: "kind", wsReadyValue: "accepted"
+  };
+  const message = data => socket.dispatchEvent(new MessageEvent("message", {data: JSON.stringify(data)}));
+  connectSocket(config, "session-demo", {
+    ready: () => calls.push("ready"),
+    message: data => calls.push(data.kind),
+    down: () => calls.push("down")
+  }, {
+    open: url => {
+      assert.equal(url.pathname, "/ws/3");
+      return socket;
+    }
+  });
+  socket.readyState = 1;
+  socket.dispatchEvent(new Event("open"));
+  message({kind: "premature"});
+  message({kind: "accepted"});
+  message({kind: "motion"});
+  socket.dispatchEvent(new Event("error"));
+  message({kind: "late"});
+  assert.deepEqual(calls, [{kind: "session", token: "session-demo"}, "ready", "motion", "down"]);
 });

@@ -1,9 +1,9 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {wrap, calibrate, orientation} from "../js/orientation-engine.js";
-import {ShakeEngine, verticalAcceleration} from "../js/shake-engine.js";
-import {CommandController} from "../js/command-controller.js";
-import {secureUrl} from "../js/api-client.js";
+import {wrap, calibrate, orientation} from "../assets/js/orientation-engine.js";
+import {ShakeEngine, verticalAcceleration} from "../assets/js/shake-engine.js";
+import {CommandController} from "../assets/js/command-controller.js";
+import {secureUrl} from "../assets/js/api-client.js";
 
 const neutral = {alpha: 359, beta: 0, gamma: 0};
 const signs = {alpha: 1, beta: 1, gamma: 1};
@@ -74,4 +74,18 @@ test("liberar durante REST invalida la respuesta y emite un STOP sin cola de mov
 test("rechaza transporte inseguro en la integración", () => {
   assert.throws(() => secureUrl("ws://example.com/socket", "wss:"));
   assert.equal(secureUrl("wss://example.com/socket", "wss:").pathname, "/socket");
+});
+
+test("neutral y conflicto desarman sin repetir movimientos o STOP", async () => {
+  const sent = [];
+  const controller = new CommandController({send: async key => sent.push(key), onState() {}, stability: 250});
+  controller.start();
+  await controller.update("left", 0, true);
+  await controller.update("stop", 300);
+  await controller.update("left", 900, true);
+  assert.deepEqual(sent, ["left", "stop"]);
+  controller.start();
+  await controller.update("conflict", 1000);
+  assert.equal(controller.armed, false);
+  assert.deepEqual(sent, ["left", "stop"]);
 });
