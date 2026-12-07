@@ -5,7 +5,9 @@ Diana Laura González Rivera · Ingeniería en Sistemas Computacionales
 Aplicación web independiente para controlar una excavadora virtual con el giroscopio y el acelerómetro del teléfono. Usa HTML5, CSS3, Bootstrap 5 y módulos JavaScript. Los sensores se procesan en el navegador. La app inicia desarmada en modo local.
 
 - [Código fuente en GitHub](https://github.com/dianag114/practica_5.2)
-- [Aplicación HTTPS en GitHub Pages](https://dianag114.github.io/practica_5.2/)
+- [Aplicación HTTPS en Vercel](https://practica52-liart.vercel.app/)
+
+GitHub Pages requiere habilitar **Deploy from a branch** con `main` y `/ (root)` en **Settings → Pages** del repositorio. La integración de GitHub disponible para la publicación devolvió HTTP 403 al activar Pages.
 
 ## Prueba local
 
