@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {wrap, calibrate, orientation, worldUp} from "../assets/js/orientation-engine.js";
+import {wrap, calibrate, orientation, worldUp, calibrateCabin, cabinOrientation} from "../assets/js/orientation-engine.js";
 import {ShakeEngine, verticalAcceleration, calibrateGravity, shakeSample} from "../assets/js/shake-engine.js";
 import {CommandController} from "../assets/js/command-controller.js";
 import {secureUrl} from "../assets/js/api-client.js";
@@ -13,7 +13,7 @@ test("calibra cruzando 359/0 y rechaza deriva", () => {
   assert.ok(Math.abs(wrap(calibrate(samples).alpha + 90)) < 1);
   samples[3].beta = 102;
   assert.equal(calibrate(samples), null);
-  assert.equal(calibrate(poses([{}, {}, {beta: 10}, {}, {}])), null);
+  assert.equal(calibrate(poses([{}, {}, {}, {}, {}], {beta: 10})), null);
 });
 test("distingue neutral, umbral, histéresis y conflicto", () => {
   const pose = (beta, alpha, active) => orientation({...upright, beta, alpha}, neutral, null, active).key;
@@ -43,21 +43,24 @@ test("la orientación parcial permite inclinar aunque falte alpha", () => {
 });
 test("gira la cabina al sostener el teléfono de lado o con la pantalla hacia arriba", () => {
   const side = {alpha: 0, beta: 0, gamma: 90};
-  const sideNeutral = calibrate(poses([{}, {}, {}, {}, {}], side));
-  assert.equal(orientation(side, neutral, null, "stop").key, "reposition");
-  assert.equal(orientation({...side, alpha: 20}, sideNeutral, null).key, "cabinLeft");
-  assert.equal(orientation({...side, alpha: 340}, sideNeutral, null).key, "cabinRight");
-  assert.equal(orientation({...side, alpha: null, beta: 17}, sideNeutral, null).key, "cabinLeft");
-  assert.equal(orientation({...side, alpha: null, beta: -17}, sideNeutral, null).key, "cabinRight");
+  const sideNeutral = calibrateCabin(poses([{}, {}, {}, {}, {}], side));
+  assert.equal(cabinOrientation({...side, alpha: 20}, sideNeutral, null).key, "cabinLeft");
+  assert.equal(cabinOrientation({...side, alpha: 340}, sideNeutral, null).key, "cabinRight");
+  assert.equal(cabinOrientation({...side, alpha: null, beta: 17}, sideNeutral, null).key, "cabinLeft");
+  assert.equal(cabinOrientation({...side, alpha: null, beta: -17}, sideNeutral, null).key, "cabinRight");
   const flat = {alpha: 359, beta: 0, gamma: 0};
-  const flatNeutral = calibrate(poses([{}, {}, {}, {}, {}], flat));
-  assert.equal(orientation({...flat, alpha: 16}, flatNeutral, null).key, "cabinLeft");
-  assert.equal(orientation({...flat, alpha: 341}, flatNeutral, null).key, "cabinRight");
-  assert.equal(orientation(flat, flatNeutral, {alpha: 24}, "cabinRight").key, "stop");
+  const flatNeutral = calibrateCabin(poses([{}, {}, {}, {}, {}], flat));
+  assert.equal(cabinOrientation({...flat, alpha: 16}, flatNeutral, null).key, "cabinLeft");
+  assert.equal(cabinOrientation({...flat, alpha: 341}, flatNeutral, null).key, "cabinRight");
+  assert.equal(cabinOrientation(flat, flatNeutral, {alpha: 24}, "cabinRight").key, "stop");
+  assert.equal(calibrateCabin(poses([{}, {}, {}, {}, {}])), null);
 });
-test("volver al cero físico cancela el movimiento aunque el filtro todavía conserve el giro", () => {
-  const reset = orientation(upright, neutral, {alpha: -25, beta: 18, gamma: 23}, "right");
-  assert.deepEqual(reset, {key: "stop", filtered: {alpha: 0, beta: 0, gamma: 0}});
+test("la inclinación frontal pronunciada sigue siendo avance en modo orugas", () => {
+  const source = {...upright, beta: 36};
+  const driveNeutral = calibrate(poses([{}, {}, {}, {}, {}], source));
+  assert.ok(driveNeutral);
+  assert.equal(orientation({...source, beta: 21}, driveNeutral, null).key, "forward");
+  assert.equal(orientation({...source, beta: 51}, driveNeutral, null).key, "reverse");
 });
 test("proyecta el eje vertical según la orientación", () => {
   assert.ok(Math.abs(verticalAcceleration({x: 0, y: 7, z: 0}, {beta: 90, gamma: 0}) - 7) < 1e-8);

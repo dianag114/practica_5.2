@@ -81,6 +81,13 @@
           <button type="button" id="enable" class="button enable" aria-describedby="control-hint"><i data-lucide="hand"></i> Mantener para habilitar</button>
           <button type="button" id="stop" class="button stop"><i data-lucide="octagon"></i> DETENER</button>
         </div>
+        <label class="sensor-mode" for="sensor-mode">Control del teléfono
+          <select id="sensor-mode" class="form-select">
+            <option value="drive">Orugas · Vertical</option>
+            <option value="cabin">Cabina · Horizontal</option>
+            <option value="bucket">Pala · Sacudidas</option>
+          </select>
+        </label>
         <div id="touch" class="touch-controls" hidden>
           <label for="extra-command">Otros mecanismos del catálogo</label>
           <select id="extra-command" class="form-select"></select>
@@ -103,7 +110,7 @@
     <section class="panel guide-panel" id="guia" aria-labelledby="guide-title">
       <div class="panel-heading">
         <span class="panel-icon pink"><i data-lucide="move-3d"></i></span>
-        <div><h2 id="guide-title">Guía de movimientos</h2><p>Deja quieto el celular en la postura que quieras usar. La calibración se actualiza al pasar de vertical a horizontal.</p></div>
+        <div><h2 id="guide-title">Guía de movimientos</h2><p>Elige Orugas, Cabina o Pala en Control del teléfono y espera a que indique Listo.</p></div>
       </div>
       <div class="gesture-grid" id="gestures"></div>
     </section>

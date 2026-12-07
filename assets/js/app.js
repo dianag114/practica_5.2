@@ -1,6 +1,6 @@
 import {settings, remote, labels, gestures} from "./config.js";
 import {SensorManager} from "./sensor-manager.js";
-import {calibrate, orientation, phonePose} from "./orientation-engine.js";
+import {calibrate, calibrateCabin, cabinOrientation, orientation, phonePose} from "./orientation-engine.js";
 import {ShakeEngine, calibrateGravity, shakeSample} from "./shake-engine.js";
 import {CommandController} from "./command-controller.js";
 import {ApiClient, secureUrl} from "./api-client.js";
@@ -15,9 +15,10 @@ let samples = [];
 let gravityPairs = [];
 let calibratedGravity = null;
 let observedShake = null;
-let repositionSince = null;
+let bucketMotion = null;
 let stopNoticeUntil = 0;
 let input = "off";
+let sensorMode = "drive";
 let mode = "LOCAL";
 let wsReady = false;
 let session = 0;
@@ -32,9 +33,7 @@ const simulator = createSimulator(byId("simulator-canvas"));
 
 const sensor = new SensorManager(value => {
   sample = value;
-  const next = phonePose(value);
-  if (next?.posture !== pose?.posture) samples = [];
-  pose = next;
+  pose = sensorMode === "drive" ? phonePose(value) : value;
   if (pose) samples = [...samples.filter(item => value.time - item.time <= settings.neutralTime), value];
   else samples = [];
 }, value => {
@@ -44,16 +43,13 @@ const sensor = new SensorManager(value => {
     gravityPairs = [...gravityPairs.filter(item => value.time - item.time <= settings.neutralTime),
       {time: value.time, orientation: sample, gravity: value.gravity}];
   }
-  if (!neutral) return;
+  if (sensorMode !== "bucket" || !neutral) return;
   const acceleration = shakeSample(value, sample, calibratedGravity);
+  bucketMotion = acceleration ? {...acceleration, time: value.time} : null;
   if (!acceleration) return;
   const result = shake.update(acceleration.vertical, value.time, {
     length: acceleration.length, estimated: !value.linear
   });
-  if (result.busy) {
-    control.clearCandidate();
-    if (control.armed && control.active !== "stop" && !shaken) release("Sacudida durante otro movimiento");
-  }
   if (result.busy || result.expired || result.key) neutralSince = null;
   if (result.expired && control.armed) release("Sacudida incompleta");
   if (!result.key) return;
@@ -106,8 +102,13 @@ const control = new CommandController({
   }
 });
 
+function portrait() {
+  return !(window.screen.orientation?.type?.startsWith("landscape") ||
+    Math.abs(Number(window.orientation)) === 90);
+}
+
 function latest(now) {
-  return Boolean(pose && now - sample.time < settings.freshness);
+  return Boolean(pose && now - sample.time < settings.freshness && (sensorMode !== "drive" || portrait()));
 }
 
 function freshMotion(now) {
@@ -116,7 +117,10 @@ function freshMotion(now) {
 
 function currentPose() {
   if (!sample || !neutral) return "conflict";
-  const result = orientation(sample, neutral, filtered, control.active);
+  if (sensorMode === "bucket") return "stop";
+  const result = sensorMode === "cabin"
+    ? cabinOrientation(sample, neutral, filtered, control.active)
+    : orientation(sample, neutral, filtered, control.active);
   filtered = result.filtered;
   return result.key;
 }
@@ -125,8 +129,8 @@ function resetInput() {
   release("Cambio de entrada");
   sample = pose = motion = neutral = filtered = null;
   samples = gravityPairs = [];
-  calibratedGravity = observedShake = null;
-  neutralSince = repositionSince = null;
+  calibratedGravity = observedShake = bucketMotion = null;
+  neutralSince = null;
   shake = new ShakeEngine();
   write("calibration", "Postura sin calibrar");
   write("control-hint", "Activa los sensores para empezar.");
@@ -139,7 +143,8 @@ function arm() {
     return log("Se requiere WSS activo y confirmar que el vehículo está desconectado.");
   }
   if (mode === "REMOTO" && !freshMotion(now)) return log("El control remoto requiere datos recientes de movimiento.");
-  if (input !== "sensor" || !neutral || !latest(now) || pose.posture !== neutral.posture || neutralSince === null ||
+  if (sensorMode === "bucket" && !bucketIsQuiet(now)) return log("Mantén el teléfono quieto antes de habilitar la pala.");
+  if (input !== "sensor" || !neutral || !latest(now) || neutralSince === null ||
       now - neutralSince < settings.stability || shake.phase) {
     return log("Calibra y mantén el teléfono en neutral antes de habilitar.");
   }
@@ -157,18 +162,20 @@ function release(reason, force = false) {
 }
 
 function captureNeutral(now) {
-  const position = calibrate(samples);
+  const position = sensorMode === "cabin" ? calibrateCabin(samples) : calibrate(samples);
   if (!position) return false;
   neutral = position;
   filtered = null;
-  repositionSince = null;
-  neutralSince = now - settings.stability;
-  calibratedGravity = calibrateGravity(gravityPairs) ?? calibratedGravity;
-  const horizontal = position.posture !== "upright" && position.posture !== "inverted";
-  const status = "Postura neutral guardada" + (horizontal ? " · Horizontal" : "");
+  neutralSince = sensorMode === "bucket" ? null : now - settings.stability;
+  calibratedGravity = calibrateGravity(gravityPairs);
+  const status = sensorMode === "cabin" ? "Postura neutral guardada · Horizontal" : "Postura neutral guardada";
   write("calibration", status);
   log(status + ".");
   return true;
+}
+
+function bucketIsQuiet(now) {
+  return bucketMotion && now - bucketMotion.time < settings.freshness && bucketMotion.length < 2;
 }
 
 function tick() {
@@ -185,22 +192,28 @@ function tick() {
   const shakeAvailable = acceleration?.linear || (acceleration?.gravity && calibratedGravity !== null);
   showReadings(fresh ? sample : null, acceleration, fresh ? filtered : null);
   if (!fresh) {
-    write("sensor", "Sin lecturas de orientación. Revisa el permiso del navegador.");
+    const recent = sample && now - sample.time < settings.freshness;
+    write("sensor", recent
+      ? "Mantén el teléfono casi vertical, con la pantalla hacia ti."
+      : "Sin lecturas de orientación. Revisa el permiso del navegador.");
     write("control-hint", "Esperando una lectura válida de orientación.");
-    neutralSince = repositionSince = null;
-    if (control.armed) release("Lecturas de orientación inválidas o atrasadas");
+    neutralSince = null;
+    if (control.armed) release("Lecturas inválidas, atrasadas o pantalla horizontal");
     return;
   }
 
-  const sideways = pose.posture === "sideX" || pose.posture === "sideNegativeX";
-  const hasHeading = sideways || (pose.alpha !== null && neutral?.alpha !== null);
-  const limitations = [!hasHeading && "giro de cabina no disponible", !shakeAvailable && "aceleración vertical no disponible"].filter(Boolean);
+  const limitations = [
+    sensorMode === "drive" && pose.alpha === null && "giro de cabina no disponible",
+    sensorMode === "bucket" && !shakeAvailable && "aceleración vertical no disponible"
+  ].filter(Boolean);
   write("sensor", "Lecturas activas" + (limitations.length ? " · " + limitations.join(" · ") : ""));
-  if ((shaken || mode === "REMOTO") && control.armed && !acceleration) {
+  if ((sensorMode === "bucket" || mode === "REMOTO") && control.armed && !acceleration) {
     release("Se perdieron las lecturas de aceleración");
   }
   if (!neutral && !captureNeutral(now)) {
-    write("calibration", "Mantén quieto el teléfono para calibrar…");
+    write("calibration", sensorMode === "cabin"
+      ? "Pon el celular de lado o plano y mantenlo quieto."
+      : "Mantén el celular vertical y quieto para calibrar.");
     write("control-hint", "Esperando la postura neutral.");
     return;
   }
@@ -208,52 +221,31 @@ function tick() {
       gravityPairs.at(-1).time - gravityPairs[0].time >= 350) {
     calibratedGravity = calibrateGravity(gravityPairs);
   }
-  if (shake.expire(now) && control.armed) release("Sacudida incompleta");
-  if (shaken || shake.phase) {
-    neutralSince = null;
-    if (shaken) {
-      write("gesture", name(shaken));
-      if (now >= pulseUntil) release("Fin del pulso de sacudida");
-    } else {
-      write("gesture", "Reconociendo sacudida…");
-    }
-    return;
-  }
-  if (pose.posture !== neutral.posture) {
-    neutralSince = null;
-    repositionSince ??= now;
-    if (control.armed) {
-      control.clearCandidate();
-      if (control.active !== "stop" || now - repositionSince >= 230) release("Cambio de postura");
-    }
-    if (control.armed || !captureNeutral(now)) {
-      write("calibration", "Mantén la nueva postura quieta para calibrar…");
-      if (now >= stopNoticeUntil) write("control-hint", "Suelta la habilitación para cambiar de postura.");
-      return;
-    }
-  }
-  repositionSince = null;
   const key = currentPose();
-  if (key === "stop") neutralSince ??= now;
+  if (shake.expire(now) && control.armed) release("Sacudida incompleta");
+  if (key === "stop" && !shake.phase && !shaken &&
+      (sensorMode !== "bucket" || bucketIsQuiet(now))) neutralSince ??= now;
   else neutralSince = null;
   const currentShake = observedShake?.until > now ? observedShake.key : null;
-  const gesture = touchActive ?? currentShake ?? key;
+  const gesture = shaken ?? touchActive ?? currentShake ?? key;
   if (!held && now < stopNoticeUntil) {
     write("gesture", "DETENER");
     write("control-hint", "DETENER · Control desarmado.");
     return;
   }
-  write("gesture", gesture === "stop" ? "DETENER · Neutral" : gesture === "conflict" ? "Conflicto" : name(gesture));
+  write("gesture", shake.phase ? "Reconociendo sacudida…" : gesture === "stop"
+    ? "DETENER · Neutral" : gesture === "conflict" ? "Conflicto" : name(gesture));
   write("control-hint", held
     ? "Habilitado. Mueve el teléfono o suelta para detener."
     : neutralSince !== null && now - neutralSince >= settings.stability
       ? "Listo. Mantén presionado para mover."
       : "Vuelve a neutral y vuelve a presionar.");
   if (!held || !control.armed) return;
-  if (touchActive) {
-    if (now >= pulseUntil || key !== "stop") release("Fin de pulso o cambio de postura");
+  if (shaken || touchActive) {
+    if (now >= pulseUntil || (touchActive && key !== "stop")) release("Fin de pulso");
     return;
   }
+  if (shake.phase) return;
   control.update(key, now);
 }
 
@@ -329,6 +321,14 @@ function deactivateSensors() {
   byId("deactivate").disabled = byId("calibrate").disabled = true;
 }
 byId("deactivate").onclick = deactivateSensors;
+byId("sensor-mode").value = sensorMode;
+byId("sensor-mode").onchange = event => {
+  sensorMode = event.target.value;
+  if (input === "sensor") {
+    resetInput();
+    write("control-hint", "Esperando la postura neutral.");
+  }
+};
 byId("calibrate").onclick = () => {
   release("Calibración");
   filtered = null;
@@ -383,6 +383,9 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("blur", () => { if (control.armed) release("Ventana sin foco"); });
 window.addEventListener("offline", () => { if (mode === "REMOTO") release("Red desconectada"); });
+window.screen.orientation?.addEventListener("change", () => {
+  if (input === "sensor" && sensorMode === "drive") resetInput();
+});
 setInterval(tick, 45);
 
 function updateMode(next) {
@@ -489,7 +492,7 @@ function updateExtraCommands(codes) {
 
 function triggerExtra() {
   const key = byId("extra-command").value;
-  if (!held || !control.armed || touchActive || shaken || shake.phase ||
+  if (!held || !control.armed || touchActive || shaken ||
       control.active !== "stop" || currentPose() !== "stop" || !catalog.has(Number(key))) return;
   touchActive = key;
   api.config.codes[key] = Number(key);

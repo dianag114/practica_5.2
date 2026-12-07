@@ -12,8 +12,8 @@ GitHub Pages requiere habilitar **Deploy from a branch** con `main` y `/ (root)`
 ## Prueba local
 
 1. Desde la raíz del repositorio ejecuta `python3 -m http.server 5500` y abre `http://localhost:5500/`. En Windows puedes usar `py`. Desde un teléfono, abre la URL pública HTTPS en Safari o Chrome. Concede el permiso de movimiento cuando el navegador lo solicite.
-2. Pulsa **Activar sensores** y deja quieto el teléfono hasta que aparezca **Postura neutral guardada**. Para la cabina puedes sostenerlo de lado o colocar la pantalla hacia arriba. Al cambiar de postura el panel calibra de nuevo. Usa **Calibrar** si quieres cambiar el cero dentro de la misma postura.
-3. Cuando indique **Listo**, mantén presionado **Mantener para habilitar** y haz un movimiento de la guía. Vuelve a la postura neutral y suelta la habilitación entre movimientos. En el teclado puedes mantener Espacio o Enter con el foco en la habilitación. Esc activa **DETENER**.
+2. Pulsa **Activar sensores**. En **Control del teléfono**, deja **Orugas · Vertical** para avanzar, retroceder y girar las orugas. Para girar la cabina con el celular de lado o plano elige **Cabina · Horizontal**. Para sacudir hacia arriba o abajo, elige **Pala · Sacudidas** y parte con el celular en vertical.
+3. Deja quieto el teléfono al elegir la función. Cuando indique **Listo**, mantén presionado **Mantener para habilitar** y haz el movimiento. Suelta entre movimientos. En el teclado puedes mantener Espacio o Enter con el foco en la habilitación. Esc activa **DETENER**.
 4. En computadora pulsa **Simular en escritorio**. Cada botón de la simulación ejecuta una acción breve y termina en **DETENER**.
 
 | Movimiento del teléfono | Acción | Lectura relativa |
@@ -25,11 +25,11 @@ GitHub Pages requiere habilitar **Deploy from a branch** con `main` y `/ (root)`
 | Sostener el teléfono vertical y sacudir hacia abajo | Bajar la pala | Impulso vertical hacia abajo |
 | Soltar la habilitación o regresar a neutral | Detener | Liberación del control u orientación calibrada |
 
-El panel muestra α, β y γ tal como los entrega el navegador. El motor calcula el giro horizontal y las inclinaciones a partir de los ejes físicos del teléfono y los compara con la postura neutral. Los umbrales son 8° para inclinaciones y 12° para giro horizontal, con histéresis de 2.5° y confirmación de 160 ms.
+El panel muestra α, β y γ tal como los entrega el navegador. Orugas compara las inclinaciones con el cero calibrado en vertical. Cabina usa el borde superior como referencia con el celular plano y acepta el giro en el plano de la pantalla cuando el teléfono está de lado. Los umbrales son 8° para inclinaciones y 12° para giro horizontal, con histéresis de 2.5° y confirmación de 160 ms.
 
 La sacudida usa un impulso vertical de 3.6 m/s² con aceleración lineal o 4.6 m/s² con gravedad calibrada. El frenado de al menos 2.2 m/s² debe llegar entre 30 y 350 ms. La acción dura 500 ms y requiere una pausa de 800 ms con al menos 120 ms de reposo antes de otra sacudida. Se proyecta la aceleración en el eje vertical del mundo a medida que cambia el ángulo del teléfono. Cuando solo hay orientación, funcionan las inclinaciones y el giro en el plano de la pantalla al sostenerlo de lado. El giro horizontal requiere lectura de α.
 
-El control se desarma al perder la orientación, detectar un conflicto, liberar la habilitación o cambiar de pestaña. El giro de cabina se habilita con el teléfono de lado o plano una vez que se guarda el nuevo cero. La pérdida de aceleración interrumpe un pulso de sacudida y desarma el control remoto.
+El control se desarma al perder la orientación, detectar un conflicto, liberar la habilitación o cambiar de pestaña. Cambiar la función guarda un cero nuevo y exige una pulsación nueva. La pérdida de aceleración interrumpe un pulso de sacudida y desarma el control remoto.
 
 ## Estructura
 

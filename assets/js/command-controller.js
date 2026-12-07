@@ -29,10 +29,6 @@ export class CommandController {
     }
   }
 
-  clearCandidate() {
-    this.candidate = null;
-  }
-
   async flushStop() {
     if (this.pending || !this.stopNeeded) return;
     this.stopNeeded = false;
