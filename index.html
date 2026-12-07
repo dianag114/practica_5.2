@@ -66,6 +66,7 @@
           <button type="button" class="button secondary" id="deactivate" disabled><i data-lucide="circle-off"></i> Desactivar</button>
         </div>
         <p class="calibration-status" id="calibration" role="status">Postura sin calibrar</p>
+        <p class="calibration-status" id="bucket-reading" hidden></p>
       </section>
 
       <section class="panel drive-panel" aria-labelledby="drive-title">
@@ -84,7 +85,7 @@
         <label class="sensor-mode" for="sensor-mode">Control del teléfono
           <select id="sensor-mode" class="form-select">
             <option value="drive">Orugas · Vertical</option>
-            <option value="cabin">Cabina · Horizontal</option>
+            <option value="cabin">Cabina · De lado</option>
             <option value="bucket">Pala · Sacudidas</option>
           </select>
         </label>

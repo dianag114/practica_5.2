@@ -1,39 +1,64 @@
 import {worldUp} from "./orientation-engine.js";
 
 const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+const magnitudeOf = ({x, y, z}) => Math.hypot(x, y, z);
+const difference = (a, b) => ({x: a.x - b.x, y: a.y - b.y, z: a.z - b.z});
+const multiply = ({x, y, z}, factor) => ({x: x * factor, y: y * factor, z: z * factor});
+const plausibleGravity = magnitude => magnitude >= 7.8 && magnitude <= 11.8;
 
 export function verticalAcceleration(acceleration, orientation) {
   return dot(acceleration, worldUp(orientation));
 }
 
-export function calibrateGravity(pairs) {
-  if (pairs.length < 5) return null;
-  const projections = pairs.map(({orientation, gravity}) => verticalAcceleration(gravity, orientation));
-  const vertical = projections.reduce((sum, value) => sum + value, 0) / projections.length;
-  if (Math.abs(vertical) < 8.5 || Math.abs(vertical) > 11) return null;
-
-  const stable = pairs.every(({orientation, gravity}, index) =>
-    Math.abs(projections[index] - vertical) < 0.8 &&
-    Math.hypot(gravity.x, gravity.y, gravity.z) - Math.abs(projections[index]) < 0.28);
-  return stable ? vertical : null;
-}
-
-export function shakeSample(motion, orientation, calibratedGravity) {
-  if (motion.linear) {
-    const {x, y, z} = motion.linear;
-    return {vertical: verticalAcceleration(motion.linear, orientation), length: Math.hypot(x, y, z)};
+export function calibrateBucket(frames, orientation) {
+  if (frames.length < 4 || frames.at(-1).time - frames[0].time < 260) return null;
+  const up = orientation ? worldUp(orientation) : null;
+  const linearAtRest = frames.every(frame => frame.linear && magnitudeOf(frame.linear) < 1.6);
+  let gravity = null;
+  let weight = null;
+  let polarity = null;
+  if (frames.every(frame => frame.gravity)) {
+    const sum = frames.reduce((total, {gravity: g}) =>
+      ({x: total.x + g.x, y: total.y + g.y, z: total.z + g.z}), {x: 0, y: 0, z: 0});
+    const mean = multiply(sum, 1 / frames.length);
+    const norm = magnitudeOf(mean);
+    if (plausibleGravity(norm) && frames.every(frame => magnitudeOf(difference(frame.gravity, mean)) < 1.3)) {
+      gravity = mean;
+      weight = norm;
+      const alignment = up ? dot(gravity, up) : 0;
+      if (Math.abs(alignment) >= weight * 0.8) polarity = Math.sign(alignment);
+    }
   }
-  if (!motion.gravity || calibratedGravity === null) return null;
-  const up = worldUp(orientation);
-  const {x, y, z} = motion.gravity;
-  const vertical = (dot(motion.gravity, up) - calibratedGravity) * Math.sign(calibratedGravity);
-  const length = Math.hypot(x - up.x * calibratedGravity, y - up.y * calibratedGravity, z - up.z * calibratedGravity);
-  return {vertical, length};
+  const linearOnlyAtRest = linearAtRest && up && frames.every(frame => !frame.gravity);
+  return gravity || linearOnlyAtRest ? {gravity, weight, polarity, up} : null;
 }
 
-const maxPhaseMs = 350;
-const confirmationMs = 12;
-const launchWindowMs = 120;
+export function bucketSample(motion, orientation, reference) {
+  const length = motion.linear ? magnitudeOf(motion.linear) : 0;
+  const up = orientation ? worldUp(orientation) : null;
+  if (motion.linear && (length > 0.08 || !motion.gravity || !reference.gravity)) {
+    const sensorGravity = motion.gravity && difference(motion.gravity, motion.linear);
+    const weight = sensorGravity ? magnitudeOf(sensorGravity) : 0;
+    const axis = plausibleGravity(weight) ? multiply(sensorGravity, 1 / weight)
+      : up ?? (reference.gravity ? multiply(reference.gravity, 1 / reference.weight) : reference.up);
+    return axis ? {vertical: dot(motion.linear, axis), length, estimated: false} : null;
+  }
+  if (!motion.gravity || !reference.gravity) return null;
+  if (up && reference.polarity) {
+    const axis = multiply(up, reference.polarity);
+    const linear = difference(motion.gravity, multiply(axis, reference.weight));
+    return {vertical: dot(linear, axis), length: magnitudeOf(linear), estimated: true};
+  }
+  return {
+    vertical: magnitudeOf(motion.gravity) - reference.weight,
+    length: magnitudeOf(difference(motion.gravity, reference.gravity)),
+    estimated: true
+  };
+}
+
+const maxPhaseMs = 400;
+const confirmationMs = 9;
+const launchWindowMs = 155;
 
 export class ShakeEngine {
   phase = null;
@@ -57,7 +82,7 @@ export class ShakeEngine {
       this.blockedUntil = 0;
     }
     if (this.expire(time)) return {busy: false, expired: true};
-    const launchThreshold = estimated ? 4.6 : 3.6;
+    const launchThreshold = estimated ? 3.7 : 3.1;
     const magnitude = Math.abs(value);
     const sign = Math.sign(value);
     const strongLaunch = magnitude >= launchThreshold && magnitude >= length * 0.5;
@@ -75,7 +100,7 @@ export class ShakeEngine {
       }
       return {busy: true};
     }
-    if (sign === this.phase.sign || elapsed < 30 || !(magnitude >= 2.2 && magnitude >= length * 0.42)) {
+    if (sign === this.phase.sign || elapsed < 30 || !(magnitude >= 1.7 && magnitude >= length * 0.42)) {
       return {busy: true};
     }
     const key = this.phase.sign > 0 ? "up" : "down";

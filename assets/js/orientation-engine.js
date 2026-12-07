@@ -76,29 +76,31 @@ export function orientation(sample, neutral, previous, active) {
   return {filtered, key: conflict ? "conflict" : strongest?.key ?? "stop"};
 }
 
-export function flatCabinHeading(sample, minimumUp = 0.85) {
-  if (!sample || !Number.isFinite(sample.alpha) || !(worldUp(sample).z >= minimumUp)) return null;
-  // En esta postura el borde superior apunta al rumbo α + 90°.
-  return wrap(sample.alpha + 90);
+export function cabinRoll(sample) {
+  if (!sample) return null;
+  const up = worldUp(sample);
+  if (!(Math.hypot(up.x, up.y) >= 0.60)) return null;
+  return -Math.atan2(up.x, up.y) / radians;
 }
 
 export function calibrateCabin(samples) {
   if (samples.length < 5 || samples.at(-1).time - samples[0].time < 350) return null;
-  const headings = samples.map(sample => flatCabinHeading(sample, 0.90));
-  if (headings.some(heading => heading === null)) return null;
-  const offsets = headings.map(heading => wrap(heading - headings[0]));
+  const rotations = samples.map(cabinRoll);
+  if (rotations.some(rotation => rotation === null)) return null;
+  const offsets = rotations.map(rotation => wrap(rotation - rotations[0]));
   if (Math.max(...offsets) - Math.min(...offsets) > 5) return null;
-  return {alpha: wrap(headings[0] + offsets.reduce((sum, value) => sum + value, 0) / offsets.length)};
+  const roll = wrap(rotations[0] + offsets.reduce((sum, value) => sum + value, 0) / offsets.length);
+  return {roll, threshold: Math.abs(roll) <= 30 ? 50 : settings.yawThreshold};
 }
 
 export function cabinOrientation(sample, neutral, previous, active) {
-  const heading = flatCabinHeading(sample);
-  if (heading === null) return {filtered: {}, key: "conflict"};
+  const roll = cabinRoll(sample);
+  if (roll === null) return {filtered: {}, key: "conflict"};
 
-  const offset = wrap(neutral.alpha - heading);
+  const offset = wrap(roll - neutral.roll);
   const prior = previous?.alpha ?? offset;
-  const alpha = Math.abs(offset) <= 3 ? offset : wrap(prior + 0.44 * wrap(offset - prior));
-  const key = alpha > 0 ? "cabinRight" : "cabinLeft";
-  const threshold = settings.yawThreshold - (active === key ? settings.hysteresis : 0);
-  return {filtered: {alpha}, key: Math.abs(alpha) >= threshold ? key : "stop"};
+  const angle = Math.abs(offset) <= 3 ? offset : wrap(prior + 0.44 * wrap(offset - prior));
+  const key = angle > 0 ? "cabinRight" : "cabinLeft";
+  const threshold = neutral.threshold - (active === key ? settings.hysteresis : 0);
+  return {filtered: {alpha: angle}, key: Math.abs(angle) >= threshold ? key : "stop"};
 }

@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {wrap, calibrate, orientation, worldUp, calibrateCabin, cabinOrientation} from "../assets/js/orientation-engine.js";
-import {ShakeEngine, verticalAcceleration, calibrateGravity, shakeSample} from "../assets/js/shake-engine.js";
+import {ShakeEngine, verticalAcceleration, calibrateBucket, bucketSample} from "../assets/js/shake-engine.js";
 import {CommandController} from "../assets/js/command-controller.js";
 import {secureUrl} from "../assets/js/api-client.js";
 
@@ -41,17 +41,20 @@ test("la orientación parcial permite inclinar aunque falte alpha", () => {
   assert.equal(orientation({...upright, alpha: null, beta: 75}, partial, null).key, "forward");
   assert.equal(orientation({...upright, alpha: 15}, partial, null).key, "stop");
 });
-test("la cabina distingue ambos giros acostada, ignora balanceo y rechaza otras posturas", () => {
-  const flat = {alpha: 359, beta: 0, gamma: 0};
-  const flatNeutral = calibrateCabin(poses([{}, {}, {}, {}, {}], flat));
-  assert.equal(cabinOrientation({...flat, alpha: 16}, flatNeutral, null).key, "cabinLeft");
-  assert.equal(cabinOrientation({...flat, alpha: 341}, flatNeutral, null).key, "cabinRight");
-  assert.equal(cabinOrientation({...flat, beta: 12, gamma: -10}, flatNeutral, null).key, "stop");
-  assert.equal(cabinOrientation(flat, flatNeutral, {alpha: 24}, "cabinRight").key, "stop");
-  assert.equal(cabinOrientation({...flat, alpha: 20, gamma: 90}, flatNeutral, null).key, "conflict");
-  assert.equal(calibrateCabin(poses([{}, {}, {}, {}, {}], {beta: 0, gamma: 90})), null);
-  assert.equal(calibrateCabin(poses([{}, {}, {}, {}, {}], {beta: 180, gamma: 0})), null);
-  assert.equal(calibrateCabin(poses([{}, {}, {}, {}, {}])), null);
+test("la cabina distingue ambos lados con la pantalla frente al usuario", () => {
+  const reference = calibrateCabin(poses([{}, {}, {}, {}, {}], {alpha: null}));
+  assert.equal(cabinOrientation({...upright, alpha: null, beta: 30, gamma: -90}, reference, null).key, "cabinLeft");
+  assert.equal(cabinOrientation({...upright, alpha: null, beta: 30, gamma: 90}, reference, null).key, "cabinRight");
+  assert.equal(cabinOrientation({...upright, alpha: 200}, reference, null).key, "stop");
+  assert.equal(cabinOrientation({...upright, beta: 0}, reference, null).key, "conflict");
+  assert.equal(calibrateCabin(poses([{}, {}, {}, {}, {}], {beta: 0, gamma: 0})), null);
+  for (const side of [-1, 1]) {
+    const horizontal = {alpha: null, beta: 0, gamma: side * 90};
+    const centered = calibrateCabin(poses([{}, {}, {}, {}, {}], horizontal));
+    assert.equal(cabinOrientation({...horizontal, beta: side * 18}, centered, null).key, "cabinLeft");
+    assert.equal(cabinOrientation({...horizontal, beta: -side * 18}, centered, null).key, "cabinRight");
+    assert.equal(cabinOrientation(horizontal, centered, {alpha: 22}, "cabinRight").key, "stop");
+  }
 });
 test("la inclinación frontal pronunciada sigue siendo avance en modo orugas", () => {
   const source = {...upright, beta: 36};
@@ -88,45 +91,50 @@ test("un pico inicial o la frenada de un solo cuadro no invierten la sacudida", 
   const spike = new ShakeEngine();
   spike.update(4, 0);
   assert.equal(spike.update(-2.8, 45).key, undefined);
-  assert.deepEqual(spike.update(0, 132), {busy: false});
+  assert.deepEqual(spike.update(0, 160), {busy: false});
 });
+const zero = {x: 0, y: 0, z: 0};
+const stillFrames = (gravity, linear = null) => Array.from({length: 5}, (_, i) => ({gravity, linear, time: i * 70}));
 test("una sacudida hacia arriba se conserva cuando cambia la orientación durante el frenado", () => {
   const shake = new ShakeEngine();
-  const initial = shakeSample({linear: {x: 4, y: 4, z: 0}}, upright, null);
+  const reference = calibrateBucket(stillFrames(null, zero), upright);
+  const initial = bucketSample({linear: {x: 4, y: 4, z: 0}}, upright, reference);
   assert.equal(shake.update(initial.vertical, 0, {length: initial.length}).busy, true);
   assert.equal(shake.update(initial.vertical, 32, {length: initial.length}).busy, true);
   const raised = {alpha: 10, beta: 155, gamma: 0};
   const axis = worldUp(raised);
   const brake = Object.fromEntries(Object.entries(axis).map(([key, value]) => [key, -2.7 * value]));
-  const end = shakeSample({linear: brake}, raised, null);
+  const end = bucketSample({linear: brake}, raised, reference);
   assert.equal(shake.update(end.vertical, 85, {length: end.length}).key, "up");
 });
-test("estima aceleración vertical solo con una gravedad calibrada y coherente", () => {
+test("estima aceleración vertical con la gravedad aunque el navegador devuelva aceleración lineal en cero", () => {
   const tilted = {...upright, beta: 68};
   const gravityVector = (degrees, magnitude) => Object.fromEntries(
     Object.entries(worldUp(degrees)).map(([axis, value]) => [axis, value * magnitude])
   );
   for (const sign of [-1, 1]) {
-    const calibration = calibrateGravity(Array.from({length: 5}, () => ({
-      orientation: upright, gravity: gravityVector(upright, sign * 9.8)
-    })));
-    assert.ok(Math.abs(calibration - sign * 9.8) < 1e-8);
-    const resting = shakeSample({gravity: gravityVector(tilted, sign * 9.8)}, tilted, calibration);
-    const moving = shakeSample({gravity: gravityVector(tilted, sign * 15.8)}, tilted, calibration);
+    const calibration = calibrateBucket(stillFrames(gravityVector(upright, sign * 9.8)), upright);
+    assert.equal(calibration.polarity, sign);
+    const resting = bucketSample({linear: zero, gravity: gravityVector(tilted, sign * 9.8)}, tilted, calibration);
+    const moving = bucketSample({linear: zero, gravity: gravityVector(tilted, sign * 15.8)}, tilted, calibration);
     assert.ok(Math.abs(resting.vertical) < 1e-8);
     assert.ok(Math.abs(moving.vertical - 6) < 1e-8);
   }
-  assert.equal(shakeSample({gravity: {x: 0, y: 9.8, z: 0}}, upright, null), null);
-  assert.equal(calibrateGravity(Array.from({length: 5}, () => ({
-    orientation: upright, gravity: {x: 8, y: 0, z: 0}
-  }))), null);
   assert.equal(new ShakeEngine().update(5, 0, {length: 12}).busy, false);
+});
+test("la pala calibra de lado y sigue leyendo sacudidas aunque no lleguen eventos de orientación", () => {
+  const reference = calibrateBucket(stillFrames({x: -9.8, y: 0, z: 0}), null);
+  assert.ok(reference);
+  assert.ok(Math.abs(bucketSample({gravity: {x: -14.8, y: 0, z: 0}}, null, reference).vertical - 5) < 1e-8);
+  assert.ok(Math.abs(bucketSample({gravity: {x: -4.8, y: 0, z: 0}}, null, reference).vertical + 5) < 1e-8);
+  assert.ok(Math.abs(bucketSample({gravity: {x: 0, y: 9.8, z: 0}}, null, reference).vertical) < 1e-8);
+  assert.equal(calibrateBucket(stillFrames({x: 4, y: 0, z: 0}), null), null);
 });
 test("una sacudida incompleta expira", () => {
   const shake = new ShakeEngine();
   shake.update(6, 0);
   shake.update(5, 30);
-  assert.equal(shake.update(-6, 351).expired, true);
+  assert.equal(shake.update(-6, 401).expired, true);
 });
 test("espera estabilidad y no reenvía el mismo movimiento", async () => {
   const sent = [];

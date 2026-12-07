@@ -1,7 +1,7 @@
 import {settings, remote, labels, gestures} from "./config.js";
 import {SensorManager} from "./sensor-manager.js";
-import {calibrate, calibrateCabin, cabinOrientation, flatCabinHeading, orientation, phonePose, wrap} from "./orientation-engine.js";
-import {ShakeEngine, calibrateGravity, shakeSample} from "./shake-engine.js";
+import {calibrate, calibrateCabin, cabinOrientation, cabinRoll, orientation, phonePose, wrap} from "./orientation-engine.js";
+import {ShakeEngine, calibrateBucket, bucketSample} from "./shake-engine.js";
 import {CommandController} from "./command-controller.js";
 import {ApiClient, secureUrl} from "./api-client.js";
 import {connectSocket} from "./ws-client.js";
@@ -12,8 +12,7 @@ let sample, motion, neutral, filtered, api, socket;
 let pose;
 let catalog = new Map();
 let samples = [];
-let gravityPairs = [];
-let calibratedGravity = null;
+let bucketFrames = [];
 let observedShake = null;
 let bucketMotion = null;
 let cabinMotion = null;
@@ -38,7 +37,7 @@ const sensor = new SensorManager(value => {
   if (pose) samples = [...samples.filter(item => value.time - item.time <= settings.neutralTime), value];
   else samples = [];
   if (sensorMode === "cabin") {
-    const heading = flatCabinHeading(value);
+    const heading = cabinRoll(value);
     if (heading === null) cabinMotion = null;
     else if (!cabinMotion || Math.abs(wrap(heading - cabinMotion.heading)) >= 1.8) {
       cabinMotion = {heading, time: value.time};
@@ -46,17 +45,16 @@ const sensor = new SensorManager(value => {
   }
 }, value => {
   motion = value;
-  if (!latest(value.time) || Math.abs(value.time - sample.time) > 150) return;
-  if (!control.armed && calibratedGravity === null && value.gravity) {
-    gravityPairs = [...gravityPairs.filter(item => value.time - item.time <= settings.neutralTime),
-      {time: value.time, orientation: sample, gravity: value.gravity}];
+  if (sensorMode !== "bucket") return;
+  if (!neutral) {
+    bucketFrames = [...bucketFrames.filter(frame => value.time - frame.time <= settings.neutralTime), value];
+    return;
   }
-  if (sensorMode !== "bucket" || !neutral) return;
-  const acceleration = shakeSample(value, sample, calibratedGravity);
+  const acceleration = bucketSample(value, bucketOrientation(value.time), neutral);
   bucketMotion = acceleration ? {...acceleration, time: value.time} : null;
   if (!acceleration) return;
   const result = shake.update(acceleration.vertical, value.time, {
-    length: acceleration.length, estimated: !value.linear
+    length: acceleration.length, estimated: acceleration.estimated
   });
   if (result.busy || result.expired || result.key) neutralSince = null;
   if (result.expired && control.armed) release("Sacudida incompleta");
@@ -116,7 +114,12 @@ function portrait() {
 }
 
 function latest(now) {
+  if (sensorMode === "bucket") return Boolean(freshMotion(now));
   return Boolean(pose && now - sample.time < settings.freshness && (sensorMode !== "drive" || portrait()));
+}
+
+function bucketOrientation(now) {
+  return sample && now - sample.time <= 150 ? sample : null;
 }
 
 function freshMotion(now) {
@@ -124,8 +127,9 @@ function freshMotion(now) {
 }
 
 function currentPose() {
-  if (!sample || !neutral) return "conflict";
+  if (!neutral) return "conflict";
   if (sensorMode === "bucket") return "stop";
+  if (!sample) return "conflict";
   const result = sensorMode === "cabin"
     ? cabinOrientation(sample, neutral, filtered, control.active)
     : orientation(sample, neutral, filtered, control.active);
@@ -136,8 +140,8 @@ function currentPose() {
 function resetInput() {
   release("Cambio de entrada");
   sample = pose = motion = neutral = filtered = null;
-  samples = gravityPairs = [];
-  calibratedGravity = observedShake = bucketMotion = null;
+  samples = bucketFrames = [];
+  observedShake = bucketMotion = null;
   cabinMotion = null;
   neutralSince = null;
   shake = new ShakeEngine();
@@ -171,13 +175,13 @@ function release(reason, force = false) {
 }
 
 function captureNeutral(now) {
-  const position = sensorMode === "cabin" ? calibrateCabin(samples) : calibrate(samples);
+  const position = sensorMode === "bucket" ? calibrateBucket(bucketFrames, bucketOrientation(now))
+    : sensorMode === "cabin" ? calibrateCabin(samples) : calibrate(samples);
   if (!position) return false;
   neutral = position;
   filtered = null;
   neutralSince = sensorMode === "bucket" ? null : now - settings.stability;
-  calibratedGravity = calibrateGravity(gravityPairs);
-  const status = sensorMode === "cabin" ? "Postura neutral guardada · Horizontal" : "Postura neutral guardada";
+  const status = sensorMode === "cabin" ? "Postura neutral guardada · Cabina" : "Postura neutral guardada";
   write("calibration", status);
   log(status + ".");
   return true;
@@ -189,6 +193,8 @@ function bucketIsQuiet(now) {
 
 function tick() {
   const now = performance.now();
+  const bucketMode = input === "sensor" && sensorMode === "bucket";
+  byId("bucket-reading").hidden = !bucketMode;
   if (input === "sim") {
     if (simulationMove && now >= pulseUntil) {
       release("Fin de la prueba local");
@@ -198,37 +204,38 @@ function tick() {
   if (input !== "sensor") return;
   const fresh = latest(now);
   const acceleration = freshMotion(now);
-  const shakeAvailable = acceleration?.linear || (acceleration?.gravity && calibratedGravity !== null);
+  if (bucketMode) {
+    const reading = bucketMotion && now - bucketMotion.time < settings.freshness ? bucketMotion : null;
+    const value = reading?.vertical;
+    write("bucket-reading", Number.isFinite(value)
+      ? "Aceleración vertical " + value.toFixed(1) + " m/s²"
+      : acceleration ? "Deja quieto el celular para tomar la referencia de la pala."
+        : "Sin lecturas de aceleración. Revisa el permiso de movimiento.");
+  }
   showReadings(fresh ? sample : null, acceleration, fresh ? filtered : null);
   if (!fresh) {
     const recent = sample && now - sample.time < settings.freshness;
-    write("sensor", recent
+    write("sensor", bucketMode ? "Esperando el acelerómetro." : recent
       ? "Mantén el teléfono casi vertical, con la pantalla hacia ti."
       : "Sin lecturas de orientación. Revisa el permiso del navegador.");
-    write("control-hint", "Esperando una lectura válida de orientación.");
+    write("control-hint", bucketMode ? "Esperando datos de movimiento." : "Esperando una lectura válida de orientación.");
     neutralSince = null;
     if (control.armed) release("Lecturas inválidas, atrasadas o pantalla horizontal");
     return;
   }
 
-  const limitations = [
-    sensorMode !== "bucket" && pose.alpha === null && "giro de cabina no disponible",
-    sensorMode === "bucket" && !shakeAvailable && "aceleración vertical no disponible"
-  ].filter(Boolean);
+  const limitations = [sensorMode === "drive" && pose.alpha === null && "giro de cabina no disponible"].filter(Boolean);
   write("sensor", "Lecturas activas" + (limitations.length ? " · " + limitations.join(" · ") : ""));
   if ((sensorMode === "bucket" || mode === "REMOTO") && control.armed && !acceleration) {
     release("Se perdieron las lecturas de aceleración");
   }
   if (!neutral && !captureNeutral(now)) {
     write("calibration", sensorMode === "cabin"
-      ? "Acuesta el celular con la pantalla hacia arriba y déjalo quieto."
-      : "Mantén el celular vertical y quieto para calibrar.");
+      ? "Sostén el celular con la pantalla frente a ti y déjalo quieto."
+      : bucketMode ? "Deja quieto el celular, vertical o de lado."
+        : "Mantén el celular vertical y quieto para calibrar.");
     write("control-hint", "Esperando la postura neutral.");
     return;
-  }
-  if (calibratedGravity === null && gravityPairs.length &&
-      gravityPairs.at(-1).time - gravityPairs[0].time >= 350) {
-    calibratedGravity = calibrateGravity(gravityPairs);
   }
   const key = currentPose();
   if (shake.expire(now) && control.armed) release("Sacudida incompleta");
@@ -355,6 +362,12 @@ byId("calibrate").onclick = () => {
   filtered = null;
   neutralSince = null;
   neutral = null;
+  if (sensorMode === "bucket") {
+    bucketFrames = [];
+    bucketMotion = null;
+    shake = new ShakeEngine();
+    write("control-hint", "Esperando la postura neutral.");
+  }
   const now = performance.now();
   if (!latest(now) || !captureNeutral(now)) write("calibration", "Mantén quieto el teléfono para calibrar…");
 };
