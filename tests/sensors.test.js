@@ -1,24 +1,45 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {wrap, calibrate, orientation} from "../assets/js/orientation-engine.js";
-import {ShakeEngine, verticalAcceleration} from "../assets/js/shake-engine.js";
+import {wrap, calibrate, orientation, worldUp} from "../assets/js/orientation-engine.js";
+import {ShakeEngine, verticalAcceleration, calibrateGravity, shakeSample} from "../assets/js/shake-engine.js";
 import {CommandController} from "../assets/js/command-controller.js";
 import {secureUrl} from "../assets/js/api-client.js";
 
-const neutral = {alpha: 359, beta: 0, gamma: 0};
-const signs = {alpha: 1, beta: 1, gamma: 1};
+const upright = {alpha: 359, beta: 90, gamma: 0};
+const poses = (frames, overrides = {}) => frames.map((frame, i) => ({...upright, ...overrides, ...frame, time: 100 * i}));
+const neutral = calibrate(poses([{}, {}, {}, {}, {}]));
 test("calibra cruzando 359/0 y rechaza deriva", () => {
-  const samples = [359, 0, 359, 0, 0].map((alpha, i) => ({...neutral, alpha, time: 100 * i}));
-  assert.ok(Math.abs(wrap(calibrate(samples).alpha)) < 1);
-  samples[3].beta = 12;
+  const samples = poses([359, 0, 359, 0, 0].map(alpha => ({alpha})));
+  assert.ok(Math.abs(wrap(calibrate(samples).alpha + 90)) < 1);
+  samples[3].beta = 102;
   assert.equal(calibrate(samples), null);
+  assert.equal(calibrate(poses([{}, {}, {}, {}, {}], {beta: 10})), null);
 });
 test("distingue neutral, umbral, histéresis y conflicto", () => {
-  const pose = (beta, gamma, active) => orientation({alpha: 0, beta, gamma}, neutral, null, active, signs).key;
-  assert.equal(pose(9, 0), "stop");
-  assert.equal(pose(10, 0), "forward");
-  assert.equal(pose(8, 0, "forward"), "forward");
-  assert.equal(pose(20, 20), "conflict");
+  const pose = (beta, alpha, active) => orientation({...upright, beta, alpha}, neutral, null, active).key;
+  assert.equal(pose(83, 0), "stop");
+  assert.equal(pose(82, 0), "forward");
+  assert.equal(pose(84, 0, "forward"), "forward");
+  assert.equal(pose(74, 22), "conflict");
+  assert.equal(pose(66, 13), "forward");
+});
+test("separa el giro horizontal de la inclinación lateral cerca de la vertical", () => {
+  // Son lecturas Z-X-Y del navegador para inclinar la pantalla ±24° sobre su normal.
+  const right = {alpha: 269, beta: 66, gamma: 90};
+  const left = {alpha: 89, beta: 66, gamma: -90};
+  const classified = sample => orientation(sample, neutral, null, "stop");
+  assert.equal(classified(right).key, "right");
+  assert.equal(classified(left).key, "left");
+  assert.equal(classified({...upright, alpha: 339}).key, "cabinRight");
+  assert.equal(classified({...upright, alpha: 19}).key, "cabinLeft");
+  assert.ok(Math.abs(classified(right).filtered.alpha) < 0.01);
+  assert.ok(Math.abs(classified(right).filtered.beta) < 0.01);
+});
+test("la orientación parcial permite inclinar aunque falte alpha", () => {
+  const partial = calibrate(poses([{}, {}, {}, {}, {}], {alpha: null}));
+  assert.equal(partial.alpha, null);
+  assert.equal(orientation({...upright, alpha: null, beta: 75}, partial, null).key, "forward");
+  assert.equal(orientation({...upright, alpha: 15}, partial, null).key, "stop");
 });
 test("proyecta el eje vertical según la orientación", () => {
   assert.ok(Math.abs(verticalAcceleration({x: 0, y: 7, z: 0}, {beta: 90, gamma: 0}) - 7) < 1e-8);
@@ -27,10 +48,31 @@ test("reconoce sacudidas en ambas direcciones sin duplicar el frenado", () => {
   for (const [value, key] of [[6, "up"], [-6, "down"]]) {
     const shake = new ShakeEngine();
     assert.equal(shake.update(value, 0).busy, true);
-    assert.equal(shake.update(-value, 70).key, undefined);
-    assert.equal(shake.update(-value, 130).key, key);
+    assert.equal(shake.update(-value, 35).key, undefined);
+    assert.equal(shake.update(-Math.sign(value) * 3.4, 72).key, key);
     assert.equal(shake.update(value, 200).key, undefined);
   }
+});
+test("estima aceleración vertical solo con una gravedad calibrada y coherente", () => {
+  const tilted = {...upright, beta: 68};
+  const gravityVector = (degrees, magnitude) => Object.fromEntries(
+    Object.entries(worldUp(degrees)).map(([axis, value]) => [axis, value * magnitude])
+  );
+  for (const sign of [-1, 1]) {
+    const calibration = calibrateGravity(Array.from({length: 5}, () => ({
+      orientation: upright, gravity: gravityVector(upright, sign * 9.8)
+    })));
+    assert.ok(Math.abs(calibration - sign * 9.8) < 1e-8);
+    const resting = shakeSample({gravity: gravityVector(tilted, sign * 9.8)}, tilted, calibration);
+    const moving = shakeSample({gravity: gravityVector(tilted, sign * 15.8)}, tilted, calibration);
+    assert.ok(Math.abs(resting.vertical) < 1e-8);
+    assert.ok(Math.abs(moving.vertical - 6) < 1e-8);
+  }
+  assert.equal(shakeSample({gravity: {x: 0, y: 9.8, z: 0}}, upright, null), null);
+  assert.equal(calibrateGravity(Array.from({length: 5}, () => ({
+    orientation: upright, gravity: {x: 8, y: 0, z: 0}
+  }))), null);
+  assert.equal(new ShakeEngine().update(5, 0, {length: 12}).busy, false);
 });
 test("una sacudida incompleta expira", () => {
   const shake = new ShakeEngine();

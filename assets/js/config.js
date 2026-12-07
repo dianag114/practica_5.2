@@ -1,11 +1,12 @@
 export const settings = {
   freshness: 450,
-  stability: 250,
-  neutralTime: 450,
+  stability: 160,
+  neutralTime: 540,
+  tiltThreshold: 8,
+  yawThreshold: 12,
+  hysteresis: 2.5,
   pulse: 500,
-  reconnectDelays: [1000, 2000, 4000],
-  // Ajustar los signos después de la prueba en el teléfono.
-  signs: {alpha: 1, beta: 1, gamma: 1, vertical: 1}
+  reconnectDelays: [1000, 2000, 4000]
 };
 
 export const remote = {
@@ -24,12 +25,12 @@ export const labels = {
 };
 
 export const gestures = [
-  ["forward", "Inclinar hacia adelante", "β"],
-  ["reverse", "Inclinar hacia atrás", "β"],
-  ["left", "Inclinar a la izquierda", "γ"],
-  ["right", "Inclinar a la derecha", "γ"],
-  ["cabinLeft", "Rotar a la izquierda", "α"],
-  ["cabinRight", "Rotar a la derecha", "α"],
+  ["forward", "Alejar de ti el borde superior", "Inclinación frontal"],
+  ["reverse", "Acercar a ti el borde superior", "Inclinación frontal"],
+  ["left", "Inclinar el borde superior a tu izquierda", "Inclinación lateral"],
+  ["right", "Inclinar el borde superior a tu derecha", "Inclinación lateral"],
+  ["cabinLeft", "Girar hacia la izquierda como al mirar a un lado", "Giro horizontal"],
+  ["cabinRight", "Girar hacia la derecha como al mirar a un lado", "Giro horizontal"],
   ["up", "Sacudir hacia arriba", "Aceleración vertical"],
   ["down", "Sacudir hacia abajo", "Aceleración vertical"],
   ["stop", "Volver a la posición neutral", "Posición calibrada"]

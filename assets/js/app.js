@@ -1,7 +1,7 @@
 import {settings, remote, labels, gestures} from "./config.js";
 import {SensorManager} from "./sensor-manager.js";
-import {calibrate, orientation} from "./orientation-engine.js";
-import {ShakeEngine, verticalAcceleration} from "./shake-engine.js";
+import {calibrate, orientation, phonePose} from "./orientation-engine.js";
+import {ShakeEngine, calibrateGravity, shakeSample} from "./shake-engine.js";
 import {CommandController} from "./command-controller.js";
 import {ApiClient, secureUrl} from "./api-client.js";
 import {connectSocket} from "./ws-client.js";
@@ -9,8 +9,12 @@ import {byId, icon, write, log, initReadings, showReadings} from "./ui.js";
 import {createSimulator} from "./simulator.js";
 
 let sample, motion, neutral, filtered, api, socket;
+let pose;
 let catalog = new Map();
 let samples = [];
+let gravityPairs = [];
+let calibratedGravity = null;
+let observedShake = null;
 let input = "off";
 let mode = "LOCAL";
 let wsReady = false;
@@ -26,16 +30,27 @@ const simulator = createSimulator(byId("simulator-canvas"));
 
 const sensor = new SensorManager(value => {
   sample = value;
-  if (value) samples = [...samples.filter(item => value.time - item.time <= settings.neutralTime), value];
+  pose = phonePose(value);
+  if (pose) samples = [...samples.filter(item => value.time - item.time <= settings.neutralTime), value];
   else samples = [];
 }, value => {
   motion = value;
-  if (!neutral || !latest(value.time) || !value.linear) return;
-  const vertical = verticalAcceleration(value.linear, sample) * settings.signs.vertical;
-  const result = shake.update(vertical, value.time);
+  if (!latest(value.time) || Math.abs(value.time - sample.time) > 150) return;
+  if (!control.armed && calibratedGravity === null && value.gravity) {
+    gravityPairs = [...gravityPairs.filter(item => value.time - item.time <= settings.neutralTime),
+      {time: value.time, orientation: sample, gravity: value.gravity}];
+  }
+  if (!neutral) return;
+  const acceleration = shakeSample(value, sample, calibratedGravity);
+  if (!acceleration) return;
+  const result = shake.update(acceleration.vertical, value.time, {
+    length: acceleration.length, estimated: !value.linear
+  });
   if (result.busy && control.armed && control.active !== "stop") release("Sacudida durante otro movimiento");
   if (result.busy || result.expired || result.key) neutralSince = null;
-  if (result.key && control.armed && currentPose() === "stop") {
+  if (!result.key || currentPose() !== "stop") return;
+  observedShake = {key: result.key, until: value.time + settings.pulse};
+  if (control.armed) {
     shaken = result.key;
     pulseUntil = value.time + settings.pulse;
     control.update(shaken, value.time, true);
@@ -84,24 +99,29 @@ function portrait() {
 }
 
 function latest(now) {
-  return Boolean(sample && motion && now - sample.time < settings.freshness &&
-    now - motion.time < settings.freshness && (motion.linear || motion.gravity) && portrait());
+  return Boolean(pose && now - sample.time < settings.freshness && portrait());
+}
+
+function freshMotion(now) {
+  return motion && now - motion.time < settings.freshness && (motion.linear || motion.gravity) ? motion : null;
 }
 
 function currentPose() {
   if (!sample || !neutral) return "conflict";
-  const result = orientation(sample, neutral, filtered, control.active, settings.signs);
+  const result = orientation(sample, neutral, filtered, control.active);
   filtered = result.filtered;
   return result.key;
 }
 
 function resetInput() {
   release("Cambio de entrada");
-  sample = motion = neutral = filtered = null;
-  samples = [];
+  sample = pose = motion = neutral = filtered = null;
+  samples = gravityPairs = [];
+  calibratedGravity = observedShake = null;
   neutralSince = null;
   shake = new ShakeEngine();
   write("calibration", "Postura sin calibrar");
+  write("control-hint", "Activa los sensores para empezar.");
   write("gesture", "—");
 }
 
@@ -110,6 +130,7 @@ function arm() {
   if (mode === "REMOTO" && (!wsReady || !byId("hardware-off").checked)) {
     return log("Se requiere WSS activo y confirmar que el vehículo está desconectado.");
   }
+  if (mode === "REMOTO" && !freshMotion(now)) return log("El control remoto requiere datos recientes de movimiento.");
   if (input !== "sensor" || !neutral || !latest(now) || neutralSince === null ||
       now - neutralSince < settings.stability || shake.phase) {
     return log("Calibra y mantén el teléfono en neutral antes de habilitar.");
@@ -125,6 +146,18 @@ function release(reason, force = false) {
   control.stop(reason, force);
 }
 
+function captureNeutral(now) {
+  const position = calibrate(samples);
+  if (!position) return false;
+  neutral = position;
+  filtered = null;
+  neutralSince = now - settings.stability;
+  calibratedGravity = calibrateGravity(gravityPairs);
+  write("calibration", "Postura neutral guardada");
+  log("Postura neutral guardada.");
+  return true;
+}
+
 function tick() {
   const now = performance.now();
   if (input === "sim") {
@@ -136,32 +169,53 @@ function tick() {
   }
   if (input !== "sensor") return;
   const fresh = latest(now);
-  showReadings(fresh ? sample : null, fresh ? motion : null, fresh ? filtered : null);
-  write("sensor", fresh
-    ? (motion.linear ? "Lecturas activas" : "Lecturas activas · Sacudidas deshabilitadas sin aceleración lineal")
-    : "Sin lecturas recientes. Mantén el teléfono en vertical.");
+  const acceleration = freshMotion(now);
+  const shakeAvailable = acceleration?.linear || (acceleration?.gravity && calibratedGravity !== null);
+  showReadings(fresh ? sample : null, acceleration, fresh ? filtered : null);
   if (!fresh) {
+    const recent = sample && now - sample.time < settings.freshness;
+    write("sensor", recent
+      ? "Mantén el teléfono casi vertical, con la pantalla hacia ti."
+      : "Sin lecturas de orientación. Revisa el permiso del navegador.");
+    write("control-hint", "Esperando una lectura válida de orientación.");
     neutralSince = null;
     if (control.armed) release("Lecturas inválidas, atrasadas o pantalla horizontal");
     return;
   }
-  if (!neutral) return;
+
+  const hasHeading = pose.alpha !== null && neutral?.alpha !== null;
+  const limitations = [!hasHeading && "giro de cabina no disponible", !shakeAvailable && "aceleración vertical no disponible"].filter(Boolean);
+  write("sensor", "Lecturas activas" + (limitations.length ? " · " + limitations.join(" · ") : ""));
+  if ((shaken || mode === "REMOTO") && control.armed && !acceleration) {
+    release("Se perdieron las lecturas de aceleración");
+  }
+  if (!neutral && !captureNeutral(now)) {
+    write("calibration", "Mantén quieto el teléfono para calibrar…");
+    write("control-hint", "Esperando la postura neutral.");
+    return;
+  }
+  if (calibratedGravity === null && gravityPairs.length &&
+      gravityPairs.at(-1).time - gravityPairs[0].time >= 350) {
+    calibratedGravity = calibrateGravity(gravityPairs);
+  }
   const key = currentPose();
+  if (shake.expire(now) && control.armed) release("Sacudida incompleta");
   if (key === "stop" && !shake.phase && !shaken) neutralSince ??= now;
   else neutralSince = null;
-  write("gesture", key === "conflict" ? "Conflicto" : name(shaken ?? touchActive ?? key));
+  const currentShake = observedShake?.until > now ? observedShake.key : null;
+  const gesture = shaken ?? touchActive ?? currentShake ?? key;
+  write("gesture", gesture === "stop" ? "Neutral" : gesture === "conflict" ? "Conflicto" : name(gesture));
+  write("control-hint", held
+    ? "Habilitado. Mueve el teléfono o suelta para detener."
+    : neutralSince !== null && now - neutralSince >= settings.stability
+      ? "Listo. Mantén presionado para mover."
+      : "Vuelve a neutral y vuelve a presionar.");
   if (!held || !control.armed) return;
   if (shaken || touchActive) {
     if (now >= pulseUntil || key !== "stop") release("Fin de pulso o cambio de postura");
     return;
   }
-  if (shake.phase) {
-    if (now - shake.phase.time > 300) {
-      shake.update(0, now);
-      release("Sacudida incompleta");
-    }
-    return;
-  }
+  if (shake.phase) return;
   control.update(key, now);
 }
 
@@ -241,10 +295,9 @@ byId("calibrate").onclick = () => {
   release("Calibración");
   filtered = null;
   neutralSince = null;
-  neutral = latest(performance.now()) ? calibrate(samples) : null;
-  const message = neutral ? "Postura neutral guardada" : "Sostén el teléfono quieto y en vertical antes de calibrar";
-  write("calibration", message);
-  log(message);
+  neutral = null;
+  const now = performance.now();
+  if (!latest(now) || !captureNeutral(now)) write("calibration", "Mantén quieto el teléfono para calibrar…");
 };
 byId("simulate").onclick = () => {
   if (mode !== "LOCAL") return log("Vuelve a modo local antes de simular.");
@@ -256,9 +309,11 @@ byId("simulate").onclick = () => {
   input = "sim";
   byId("sim").hidden = false;
   write("sensor", "Simulación local · Sin lecturas del teléfono");
+  write("control-hint", "Elige un movimiento en la simulación.");
 };
 const enable = byId("enable");
 enable.disabled = true;
+enable.oncontextmenu = event => event.preventDefault();
 enable.onpointerdown = event => {
   if (!event.isPrimary || event.button !== 0) return;
   enable.setPointerCapture(event.pointerId);

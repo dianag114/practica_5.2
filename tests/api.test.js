@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {ApiClient} from "../assets/js/api-client.js";
 import {remote, gestures} from "../assets/js/config.js";
-import {orientation} from "../assets/js/orientation-engine.js";
+import {calibrate, orientation} from "../assets/js/orientation-engine.js";
 import {connectSocket} from "../assets/js/ws-client.js";
 
 test("envía IDs reales de catálogo y detiene por la ruta propia de EC2", async t => {
@@ -34,15 +34,15 @@ test("muestra la causa del 403 de login", async t => {
 });
 
 test("el mapeo sensorial cubre las seis direcciones, dos sacudidas y neutral", () => {
-  const neutral = {alpha: 0, beta: 0, gamma: 0};
+  const upright = {alpha: 0, beta: 90, gamma: 0};
+  const neutral = calibrate(Array.from({length: 5}, (_, i) => ({...upright, time: i * 100})));
   const cases = [
-    [{beta: 30}, "forward"], [{beta: -30}, "reverse"],
-    [{gamma: -30}, "left"], [{gamma: 30}, "right"],
-    [{alpha: -30}, "cabinLeft"], [{alpha: 30}, "cabinRight"], [{}, "stop"]
+    [{beta: 70}, "forward"], [{beta: 110}, "reverse"],
+    [{alpha: 90, beta: 66, gamma: -90}, "left"], [{alpha: 270, beta: 66, gamma: 90}, "right"],
+    [{alpha: 20}, "cabinLeft"], [{alpha: 340}, "cabinRight"], [{}, "stop"]
   ];
   for (const [offset, key] of cases) {
-    assert.equal(orientation({...neutral, ...offset}, neutral, null, "stop",
-      {alpha: 1, beta: 1, gamma: 1}).key, key);
+    assert.equal(orientation({...upright, ...offset}, neutral, null, "stop").key, key);
   }
   assert.deepEqual(gestures.map(row => row[0]), [...cases.slice(0, 6).map(row => row[1]), "up", "down", "stop"]);
 });

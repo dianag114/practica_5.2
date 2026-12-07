@@ -12,21 +12,23 @@ GitHub Pages requiere habilitar **Deploy from a branch** con `main` y `/ (root)`
 ## Prueba local
 
 1. Desde la raíz del repositorio ejecuta `python3 -m http.server 5500` y abre `http://localhost:5500/`. En Windows puedes usar `py`. Desde un teléfono, abre la URL pública HTTPS en Safari o Chrome. Concede el permiso de movimiento cuando el navegador lo solicite.
-2. Mantén el teléfono en vertical y pulsa **Activar sensores**. Comprueba las tres lecturas angulares y las tres de aceleración. Mantén la postura quieta durante un instante y pulsa **Calibrar**.
-3. Una vez guardada la postura, mantén presionado **Mantener para habilitar** y haz un movimiento de la guía. Vuelve a la postura neutral o suelta la habilitación para detener. En el teclado puedes mantener Espacio o Enter con el foco en la habilitación. Esc activa **DETENER**.
+2. Mantén el teléfono casi vertical, con la pantalla hacia ti, y pulsa **Activar sensores**. Sostén la postura quieta hasta que aparezca **Postura neutral guardada**. Pulsa **Calibrar** para guardar una postura distinta.
+3. Cuando indique **Listo**, mantén presionado **Mantener para habilitar** y haz un movimiento de la guía. Vuelve a la postura neutral y suelta la habilitación entre movimientos. En el teclado puedes mantener Espacio o Enter con el foco en la habilitación. Esc activa **DETENER**.
 4. En computadora pulsa **Simular en escritorio**. Cada botón de la simulación ejecuta una acción breve y termina en **DETENER**.
 
 | Movimiento del teléfono | Acción | Lectura relativa |
 | --- | --- | --- |
-| Inclinar hacia adelante o atrás | Avanzar o retroceder | β, eje X |
-| Inclinar hacia la izquierda o derecha | Girar las orugas hacia ese lado | γ, eje Y |
-| Girar horizontalmente a la izquierda o derecha | Girar la cabina hacia ese lado | α, eje Z |
+| Alejar de ti el borde superior o acercarlo | Avanzar o retroceder | Inclinación frontal |
+| Inclinar el borde superior a la izquierda o derecha | Girar las orugas hacia ese lado | Inclinación lateral |
+| Girar el teléfono a la izquierda o derecha, como al mirar hacia un lado | Girar la cabina hacia ese lado | Giro horizontal |
 | Sacudir hacia arriba o abajo | Subir o bajar la pala | Aceleración vertical lineal |
 | Volver a la postura neutral | Detener | Orientación calibrada |
 
-La inclinación se filtra con una zona muerta de 10° y el giro de cabina con 15°. La histéresis es de 3° y la postura debe estabilizarse durante 250 ms. Para detectar una sacudida, el motor proyecta la aceleración lineal al eje vertical y comprueba un impulso de al menos 5 m/s² y su frenado entre 100 y 300 ms. Sigue un bloqueo de 800 ms y un pulso de 500 ms. Los signos iniciales se ajustan en `assets/js/config.js` tras comprobarlos en el teléfono.
+El panel muestra α, β y γ tal como los entrega el navegador. El motor calcula el giro horizontal y las inclinaciones a partir de los ejes físicos del teléfono y los compara con la postura neutral. Los umbrales son 8° para inclinaciones y 12° para giro horizontal, con histéresis de 2.5° y confirmación de 160 ms.
 
-Algunos navegadores solo entregan aceleración con gravedad. En ese caso, el panel muestra esas lecturas y desactiva las sacudidas. Si faltan datos, se vuelven inválidos, hay conflicto o la pestaña se oculta, el control se desarma. Al pasar a horizontal, regresa a vertical y calibra de nuevo.
+La sacudida usa un impulso vertical de 4.3 m/s² con aceleración lineal o 5.1 m/s² con gravedad calibrada. El frenado de al menos 3 m/s² debe llegar entre 50 y 300 ms. Sigue un bloqueo de 800 ms y un pulso de 500 ms. Si los datos con gravedad son coherentes mientras el teléfono está quieto, el motor puede estimar la aceleración lineal vertical. Cuando solo hay orientación, funcionan las inclinaciones y el giro horizontal se habilita si hay lectura de α.
+
+El control se desarma al perder la orientación, detectar un conflicto o cambiar de pestaña. Si cambias la pantalla a horizontal, vuelve a vertical y espera la calibración. La pérdida de aceleración interrumpe un pulso de sacudida y desarma el control remoto.
 
 ## Estructura
 

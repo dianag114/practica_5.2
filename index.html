@@ -71,14 +71,14 @@
       <section class="panel drive-panel" aria-labelledby="drive-title">
         <div class="panel-heading">
           <span class="panel-icon teal"><i data-lucide="gamepad-2"></i></span>
-          <div><h2 id="drive-title">Control de la excavadora</h2><p>Calibra en neutral y mantén presionada la habilitación.</p></div>
+          <div><h2 id="drive-title">Control de la excavadora</h2><p id="control-hint" role="status">Activa los sensores para empezar.</p></div>
         </div>
         <div class="simulator">
           <div class="sim-caption"><span><span class="led"></span> Vista del simulador</span><button id="reset-simulator" type="button" class="icon-button" aria-label="Reiniciar posición del simulador"><i data-lucide="rotate-ccw"></i></button></div>
           <canvas id="simulator-canvas" width="520" height="222" aria-label="Vista superior de la excavadora virtual">Vista de la excavadora virtual.</canvas>
         </div>
         <div class="panel-actions main-actions">
-          <button type="button" id="enable" class="button enable"><i data-lucide="hand"></i> Mantener para habilitar</button>
+          <button type="button" id="enable" class="button enable" aria-describedby="control-hint"><i data-lucide="hand"></i> Mantener para habilitar</button>
           <button type="button" id="stop" class="button stop"><i data-lucide="octagon"></i> DETENER</button>
         </div>
         <div id="touch" class="touch-controls" hidden>
@@ -103,7 +103,7 @@
     <section class="panel guide-panel" id="guia" aria-labelledby="guide-title">
       <div class="panel-heading">
         <span class="panel-icon pink"><i data-lucide="move-3d"></i></span>
-        <div><h2 id="guide-title">Guía de movimientos</h2><p>Sostén el teléfono en vertical y parte de la postura calibrada.</p></div>
+        <div><h2 id="guide-title">Guía de movimientos</h2><p>Sostén el teléfono casi vertical, con la pantalla hacia ti. Parte de la postura calibrada.</p></div>
       </div>
       <div class="gesture-grid" id="gestures"></div>
     </section>

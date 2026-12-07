@@ -1,14 +1,24 @@
 const xyz = sample => ["x", "y", "z"].every(axis => Number.isFinite(sample?.[axis]))
   ? {x: sample.x, y: sample.y, z: sample.z} : null;
 
+function permission(eventType) {
+  if (!eventType) return Promise.resolve(false);
+  try {
+    return Promise.resolve(typeof eventType.requestPermission === "function" ? eventType.requestPermission() : "granted")
+      .then(value => value === "granted", () => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 export class SensorManager {
   constructor(onOrientation, onMotion) {
     this.orientation = event => {
       const {alpha, beta, gamma} = event;
-      const valid = [alpha, beta, gamma].every(Number.isFinite) &&
-        alpha >= 0 && alpha <= 360 && Math.abs(beta) <= 180 && Math.abs(gamma) <= 90;
-      onOrientation(valid
-        ? {alpha, beta, gamma, time: performance.now()} : null);
+      const valid = Number.isFinite(beta) && Number.isFinite(gamma) &&
+        Math.abs(beta) <= 180 && Math.abs(gamma) <= 90;
+      const heading = Number.isFinite(alpha) && alpha >= 0 && alpha <= 360 ? alpha : null;
+      onOrientation(valid ? {alpha: heading, beta, gamma, time: performance.now()} : null);
     };
     this.motion = event => onMotion({
       linear: xyz(event.acceleration), gravity: xyz(event.accelerationIncludingGravity),
@@ -18,13 +28,14 @@ export class SensorManager {
 
   async start() {
     if (!window.isSecureContext) throw new Error("Abre la página mediante HTTPS.");
-    const types = [window.DeviceOrientationEvent, window.DeviceMotionEvent];
-    if (types.some(type => !type)) throw new Error("Sensores no disponibles en este navegador.");
-    const permissions = await Promise.all(types.map(type => typeof type.requestPermission === "function"
-      ? type.requestPermission() : "granted"));
-    if (permissions.some(permission => permission !== "granted")) throw new Error("Permiso de sensores denegado.");
+    const {DeviceOrientationEvent, DeviceMotionEvent} = window;
+    if (!DeviceOrientationEvent) throw new Error("Sensores de orientación no disponibles en este navegador.");
+    const [orientationAllowed, motionAllowed] = await Promise.all([
+      permission(DeviceOrientationEvent), permission(DeviceMotionEvent)
+    ]);
+    if (!orientationAllowed) throw new Error("Permiso de orientación denegado.");
     window.addEventListener("deviceorientation", this.orientation);
-    window.addEventListener("devicemotion", this.motion);
+    if (motionAllowed) window.addEventListener("devicemotion", this.motion);
   }
 
   stop() {

@@ -42,7 +42,7 @@ h1 span{color:#eb80e7}
 .button.action:not(:disabled):hover{background:#ffc6f0;color:#210f30}
 .button.secondary,.icon-button{background:#191d35;border-color:#373752;color:#d9d9ee}
 .button.secondary:not(:disabled):hover,.icon-button:hover{background:#282442;border-color:#7764a4}
-.button.enable{touch-action:none;user-select:none;background:var(--lime);color:#172b12}
+.button.enable{touch-action:none;user-select:none;-webkit-touch-callout:none;background:var(--lime);color:#172b12}
 .button.enable:active,.button.enable.is-held{background:#d4ff9e}
 .button.stop{color:#ffb6dc;background:#38203d;border-color:#7a3d69}
 .button.stop:hover{background:#50284f}
